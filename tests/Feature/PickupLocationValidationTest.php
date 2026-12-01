@@ -7,6 +7,7 @@ use Lunar\Checkout\Exceptions\PaymentConfirmationException;
 use Lunar\Checkout\Validation\Cart\PickupLocationRequired;
 use Lunar\Core\Exceptions\Carts\CartException;
 use Lunar\Core\Facades\CartSession;
+use Lunar\Core\Validation\Cart\ValidateCartForOrderCreation;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
 
@@ -33,13 +34,32 @@ it('does not ask for a choice when only one location accepts pickup', function (
     expect($cart->canCreateOrder())->toBeTrue();
 });
 
-it('fails when the fulfilment method and the stored option disagree', function () {
-    $cart = CheckoutCart::orderable(pickup: true);
-    $cart = $cart->setFulfilmentMethod('shipping');
+it('leaves a method and option mismatch to core, which refuses both directions', function (string $method, bool $pickupOption) {
+    CheckoutCart::pickupLocation('London');
+    $cart = CheckoutCart::orderable(pickup: $pickupOption)->setFulfilmentMethod($method);
 
-    expect($cart->canCreateOrder())->toBeFalse()
-        ->and(fn () => app(PickupLocationRequired::class)->using(cart: $cart)->validate())
-        ->toThrow(fn (CartException $e) => expect($e->errors()->keys())->toBe(['fulfilment']));
+    expect(fn () => app(ValidateCartForOrderCreation::class)->using(cart: $cart)->validate())
+        ->toThrow(fn (CartException $e) => expect($e->errors()->keys())->toBe(['cart']))
+        ->and($cart->canCreateOrder())->toBeFalse()
+        ->and(app(PickupLocationRequired::class)->using(cart: $cart)->validate())->toBeTrue();
+})->with([
+    'shipping cart holding a pickup option' => ['shipping', true],
+    'pickup cart holding a courier option' => ['pickup', false],
+]);
+
+it('refuses payment as not orderable when the method and the stored option disagree', function () {
+    $cart = CheckoutCart::orderable(pickup: true)->setFulfilmentMethod('shipping');
+    CartSession::use($cart);
+
+    $driver = app(CheckoutDriver::class);
+    $session = $driver->resolveOrCreateSession($cart);
+
+    try {
+        $driver->assertReadyForPayment($session, $session->cart_fingerprint);
+        $this->fail('expected a PaymentConfirmationException');
+    } catch (PaymentConfirmationException $e) {
+        expect($e->reason)->toBe('cart_not_orderable');
+    }
 });
 
 it('refuses payment with a specific reason when the location is missing', function () {
