@@ -1,6 +1,13 @@
 # 0013: Pickup points, fulfilment mode, and the branch on the order
 
-- Status: accepted (2026-09-07), implemented on feature/checkout (2026-09-07)
+> **Superseded by [[0015-pickup-locations]] (2026-12-01).** Lunar 2.0.0-beta.1 has pickup
+> locations, a cart fulfilment method and a cart pickup location of its own, and the checkout
+> now uses them. `PickupPointProvider`, `PickupPoint`, `PickupPointModifier`, the `cart.meta`
+> keys and the `delivery` / `collect` modes described below no longer exist. This document is
+> kept as the record of the earlier design.
+
+- Status: superseded by [[0015-pickup-locations]] (was accepted 2026-09-07, implemented on
+  feature/checkout 2026-09-07)
 - Author: Alec Ritson
 - Created: 2026-09-07
 - Depends on: [[0010-cart-session-reconciliation]] (fingerprint, pay boundary),
