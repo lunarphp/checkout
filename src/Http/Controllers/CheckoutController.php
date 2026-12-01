@@ -113,7 +113,7 @@ class CheckoutController extends Controller
         if ($request->expectsJson()) {
             return response()->json([
                 'uuid' => $session->uuid,
-                'fulfilment' => $checkoutDriver->getFulfilment($session),
+                'fulfilmentMethod' => $checkoutDriver->getFulfilment($session),
                 'pickupLocations' => $checkoutDriver->getPickupLocations($session),
                 'pickupLocationId' => $checkoutDriver->getSelectedPickupLocation($session),
                 'urls' => Arr::only(
@@ -489,7 +489,7 @@ class CheckoutController extends Controller
             // Spec 0015 §E. The fulfilment method is server state (a reload
             // must not fall back to shipping while the cart is collected);
             // the locations are Lunar's; the selection is the cart's.
-            'fulfilment' => $driver->getFulfilment($session),
+            'fulfilmentMethod' => $driver->getFulfilment($session),
             'pickupLocations' => $driver->getPickupLocations($session),
             'pickupLocationId' => $driver->getSelectedPickupLocation($session),
             // Where the customer is, when the host can say, so the location
@@ -925,9 +925,9 @@ class CheckoutController extends Controller
     {
         $this->ensureOwnership($session);
 
-        $data = $request->validate(['fulfilment' => ['required', 'string', Rule::in([Shipping::KEY, Pickup::KEY])]]);
+        $data = $request->validate(['fulfilment_method' => ['required', 'string', Rule::in([Shipping::KEY, Pickup::KEY])]]);
 
-        $checkoutDriver->setFulfilment($session, $data['fulfilment']);
+        $checkoutDriver->setFulfilment($session, $data['fulfilment_method']);
 
         return back();
     }

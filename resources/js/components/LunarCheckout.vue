@@ -103,7 +103,7 @@ const mSummaryOpen = ref(false)
             />
             <ContactSection v-if="!contactElements.length" />
 
-            <template v-if="state.fulfilment === 'shipping'">
+            <template v-if="state.fulfilmentMethod === 'shipping'">
               <DeliverySection />
               <ShippingMethods />
             </template>
@@ -146,7 +146,7 @@ const mSummaryOpen = ref(false)
                 <span class="ico"><Icon name="alert-circle" :size="15" /></span>
                 {{ paymentBlocker }}
               </p>
-              <p v-else-if="!state.addressValid && state.fulfilment === 'shipping'" class="cta-hint">
+              <p v-else-if="!state.addressValid && state.fulfilmentMethod === 'shipping'" class="cta-hint">
                 <span class="ico"><Icon name="arrow-up" :size="15" /></span>
                 <template v-if="paysAtCheckout">Complete the steps above to pay. You won't be charged until you confirm.</template>
                 <template v-else>Complete the steps above to place your order.</template>

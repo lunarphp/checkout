@@ -24,7 +24,7 @@ class SetFulfilment implements SetsFulfilment
     {
         if (! in_array($method, [Shipping::KEY, Pickup::KEY], true)) {
             throw ValidationException::withMessages([
-                'fulfilment' => 'The fulfilment method must be shipping or pickup.',
+                'fulfilment_method' => 'The fulfilment method must be shipping or pickup.',
             ]);
         }
 

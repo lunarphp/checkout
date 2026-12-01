@@ -19,7 +19,7 @@ it('projects shipping with the pickup locations and no selection by default', fu
     $response = $this->get(route('lunar.checkout.show', $session->uuid), ['X-Inertia' => 'true'])
         ->assertOk();
 
-    expect($response->json('props.checkout.fulfilment'))->toBe('shipping');
+    expect($response->json('props.checkout.fulfilmentMethod'))->toBe('shipping');
     expect($response->json('props.checkout.pickupLocations.0.id'))->toBe($london->public_id);
     expect($response->json('props.checkout.pickupLocations.0.lines.0'))->toBe('SE20 8RA');
     expect($response->json('props.checkout.pickupLocationId'))->toBeNull();
@@ -33,7 +33,7 @@ it('stores the method and the location through their routes and re-projects them
     $dartford = CheckoutCart::pickupLocation('Dartford');
     $session = CheckoutCart::session(CheckoutCart::deliverableWithPickup());
 
-    $this->post(route('lunar.checkout.fulfilment.store', $session->uuid), ['fulfilment' => 'pickup'])
+    $this->post(route('lunar.checkout.fulfilment.store', $session->uuid), ['fulfilment_method' => 'pickup'])
         ->assertRedirect();
     $this->post(route('lunar.checkout.pickup-location.store', $session->uuid), ['pickup_location' => $dartford->public_id])
         ->assertRedirect();
@@ -41,7 +41,7 @@ it('stores the method and the location through their routes and re-projects them
     $response = $this->get(route('lunar.checkout.show', $session->uuid), ['X-Inertia' => 'true'])
         ->assertOk();
 
-    expect($response->json('props.checkout.fulfilment'))->toBe('pickup');
+    expect($response->json('props.checkout.fulfilmentMethod'))->toBe('pickup');
     expect($response->json('props.checkout.shippingId'))->toBe('collection');
     expect($response->json('props.checkout.pickupLocationId'))->toBe($dartford->public_id);
 });
@@ -55,10 +55,10 @@ it('rejects an unknown location, one that does not accept pickup, and an unknown
         ->assertStatus(422)->assertJsonValidationErrors('pickup_location');
     $this->postJson(route('lunar.checkout.pickup-location.store', $session->uuid), ['pickup_location' => $warehouse->public_id])
         ->assertStatus(422)->assertJsonValidationErrors('pickup_location');
-    $this->postJson(route('lunar.checkout.fulfilment.store', $session->uuid), ['fulfilment' => 'teleport'])
-        ->assertStatus(422)->assertJsonValidationErrors('fulfilment');
-    $this->postJson(route('lunar.checkout.fulfilment.store', $session->uuid), ['fulfilment' => 'collect'])
-        ->assertStatus(422)->assertJsonValidationErrors('fulfilment');
+    $this->postJson(route('lunar.checkout.fulfilment.store', $session->uuid), ['fulfilment_method' => 'teleport'])
+        ->assertStatus(422)->assertJsonValidationErrors('fulfilment_method');
+    $this->postJson(route('lunar.checkout.fulfilment.store', $session->uuid), ['fulfilment_method' => 'collect'])
+        ->assertStatus(422)->assertJsonValidationErrors('fulfilment_method');
 });
 
 it('hydrates pickup on reload from the stored option alone', function () {
@@ -67,7 +67,7 @@ it('hydrates pickup on reload from the stored option alone', function () {
     $response = $this->get(route('lunar.checkout.show', $session->uuid), ['X-Inertia' => 'true'])
         ->assertOk();
 
-    expect($response->json('props.checkout.fulfilment'))->toBe('pickup');
+    expect($response->json('props.checkout.fulfilmentMethod'))->toBe('pickup');
 });
 
 it('returns the pickup keys from the JSON start response', function () {
@@ -76,6 +76,6 @@ it('returns the pickup keys from the JSON start response', function () {
 
     $this->postJson(route('lunar.checkout.start'))
         ->assertOk()
-        ->assertJsonStructure(['uuid', 'fulfilment', 'pickupLocations' => [['id', 'name']], 'pickupLocationId', 'urls' => ['fulfilment', 'pickupLocation']])
-        ->assertJsonPath('fulfilment', 'shipping');
+        ->assertJsonStructure(['uuid', 'fulfilmentMethod', 'pickupLocations' => [['id', 'name']], 'pickupLocationId', 'urls' => ['fulfilment', 'pickupLocation']])
+        ->assertJsonPath('fulfilmentMethod', 'shipping');
 });

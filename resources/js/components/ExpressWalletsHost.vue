@@ -18,7 +18,7 @@ defineProps({
   // The cart's own fulfilment method (spec 0015 §G). There is no checkout
   // state to read it from here, and a wallet sheet opened on a collected cart
   // must ask for neither a shipping address nor a courier rate.
-  fulfilment: { type: String, default: 'shipping' },
+  fulfilmentMethod: { type: String, default: 'shipping' },
 })
 </script>
 
@@ -32,7 +32,7 @@ defineProps({
       :start-url="startUrl"
       :amount="amount"
       :currency="currency"
-      :fulfilment="fulfilment"
+      :fulfilment-method="fulfilmentMethod"
     />
   </div>
 </template>

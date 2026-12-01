@@ -76,7 +76,7 @@ export function createCheckout(data) {
   const state = reactive({
     // Server state (spec 0015 §E): a reload must not fall back to shipping
     // while the cart is collected. A Lunar fulfilment method key.
-    fulfilment: data.fulfilment ?? 'shipping', // 'shipping' | 'pickup'
+    fulfilmentMethod: data.fulfilmentMethod ?? 'shipping', // 'shipping' | 'pickup'
     pickupLocations: data.pickupLocations ?? [], // [{ id, name, lines, location }]
     pickupLocationId: data.pickupLocationId ?? null,
     // Where the customer is, if the host could say (spec 0015 §A):
@@ -153,7 +153,7 @@ export function createCheckout(data) {
   // Re-sync from a fresh `checkout` prop after an Inertia partial reload —
   // options, selection and totals are all server-owned.
   function sync(fresh) {
-    state.fulfilment = fresh.fulfilment ?? 'shipping'
+    state.fulfilmentMethod = fresh.fulfilmentMethod ?? 'shipping'
     state.pickupLocations = fresh.pickupLocations ?? []
     state.pickupLocationId = fresh.pickupLocationId ?? null
     // A browser-supplied origin survives the reload; the host's only
@@ -188,7 +188,7 @@ export function createCheckout(data) {
   const subtotal = computed(() => state.items.reduce((s, i) => s + i.price * i.qty, 0))
   const itemCount = computed(() => state.items.reduce((s, i) => s + i.qty, 0))
   const shippingMethod = computed(() => state.shippingMethods.find((m) => m.id === state.shippingId))
-  const baseShipping = computed(() => (state.fulfilment === 'pickup' ? 0 : (shippingMethod.value?.price ?? 0)))
+  const baseShipping = computed(() => (state.fulfilmentMethod === 'pickup' ? 0 : (shippingMethod.value?.price ?? 0)))
 
   const breakdown = computed(() => {
     // Server totals win outright — shipping, VAT and discounts are cart
@@ -312,7 +312,7 @@ export function createCheckout(data) {
   // option then is "not yet", never "unavailable".
   const pickupUnavailable = computed(
     () =>
-      state.fulfilment === 'pickup' &&
+      state.fulfilmentMethod === 'pickup' &&
       (state.pickupLocations.length === 0 || (state.addressValid && pickupOption.value === null)),
   )
   // The same dead end on the delivering side: an address the couriers will
@@ -321,14 +321,14 @@ export function createCheckout(data) {
   // this the total quietly drops by the delivery charge and Pay fails at the
   // boundary with the generic "cannot be placed right now".
   const deliveryUnavailable = computed(
-    () => state.fulfilment === 'shipping' && state.addressValid && deliveryMethods.value.length === 0,
+    () => state.fulfilmentMethod === 'shipping' && state.addressValid && deliveryMethods.value.length === 0,
   )
   const pickupUnavailableMessage = computed(() => (state.pickupLocations.length === 0 ? PICKUP_NO_LOCATIONS : PICKUP_UNAVAILABLE))
   const deliveryUnavailableMessage = computed(() => state.deliveryNotice || DELIVERY_UNAVAILABLE)
   // Several locations on offer and none chosen: pay is blocked until one is.
   const pickupLocationRequired = computed(
     () =>
-      state.fulfilment === 'pickup' &&
+      state.fulfilmentMethod === 'pickup' &&
       !pickupUnavailable.value &&
       state.pickupLocations.length > 1 &&
       !state.pickupLocationId,
@@ -426,14 +426,14 @@ export function createCheckout(data) {
   // The fulfilment method is cart state (spec 0015 §B). The server stores or
   // releases the pickup option itself, so this posts no shipping option.
   function setFulfilment(method) {
-    if (state.fulfilment === method) return
+    if (state.fulfilmentMethod === method) return
 
-    const previous = state.fulfilment
-    state.fulfilment = method
+    const previous = state.fulfilmentMethod
+    state.fulfilmentMethod = method
 
     router.post(
       state.urls.fulfilment,
-      { fulfilment: method },
+      { fulfilment_method: method },
       {
         preserveScroll: true,
         preserveState: true,
@@ -442,7 +442,7 @@ export function createCheckout(data) {
           if (method === 'pickup') trackShipping(pickupOption.value?.name ?? 'Collect')
         },
         onError: () => {
-          state.fulfilment = previous
+          state.fulfilmentMethod = previous
         },
       },
     )
@@ -537,7 +537,7 @@ export function createCheckout(data) {
 
     if (!state.addressValid) {
       state.payError =
-        state.fulfilment === 'pickup'
+        state.fulfilmentMethod === 'pickup'
           ? 'Enter your details above so we know who is collecting.'
           : 'Enter your delivery address to continue.'
       return
@@ -576,7 +576,7 @@ export function createCheckout(data) {
     // The step before payment may never have been a click: a single
     // shipping option the server chose, say. Send it now so the funnel
     // has no gap, then the payment step.
-    trackShipping(state.fulfilment === 'pickup' ? (pickupOption.value?.name ?? 'Collect') : shippingMethod.value?.name)
+    trackShipping(state.fulfilmentMethod === 'pickup' ? (pickupOption.value?.name ?? 'Collect') : shippingMethod.value?.name)
     trackPayment(activePaymentMethod.value)
 
     state.processing = true
@@ -593,7 +593,7 @@ export function createCheckout(data) {
 
       // Collecting, step 2 is "Your details" and is the billing address by
       // definition (spec 0015 §F.1); the choice only exists for delivery.
-      const billingFromDelivery = state.billingSame || state.fulfilment === 'pickup'
+      const billingFromDelivery = state.billingSame || state.fulfilmentMethod === 'pickup'
 
       // The box unticked is a promise of a billing address; without one the
       // order validator would refuse at the boundary with a message about

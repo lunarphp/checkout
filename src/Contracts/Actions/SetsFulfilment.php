@@ -17,7 +17,7 @@ interface SetsFulfilment
      * @param  'shipping'|'pickup'  $method  A Lunar fulfilment method key.
      *
      * @throws ValidationException on a method the checkout does not toggle
-     *                             (`fulfilment`) or a location that does not
+     *                             (`fulfilment_method`) or a location that does not
      *                             accept pickup (`pickup_location`)
      */
     public function execute(Cart $cart, string $method, ?Location $pickupLocation = null): Cart;

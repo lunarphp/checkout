@@ -100,7 +100,7 @@ public function execute(Cart $cart, string $method, ?Location $pickupLocation = 
 ```
 
 1. Validate before anything is written. A method other than `shipping` or `pickup` throws a
-   `ValidationException` on `fulfilment`. A location that does not accept pickup throws one on
+   `ValidationException` on `fulfilment_method`. A location that does not accept pickup throws one on
    `pickup_location`. A rejected call leaves the cart as it was.
 2. In one transaction, call `$cart->setFulfilmentMethod($method)` and
    `$cart->setPickupLocation($location)`, so core's validators run. For `shipping` the location
@@ -137,12 +137,15 @@ collected, which is core's own precedence.
 `Validation\Cart\PickupLocationRequired` replaces `PickupPointRequired` and is appended to
 `StepList::OrderCreateValidation` after core's `ValidateCartForOrderCreation`:
 
-- fail on `fulfilment` when the cart's method is `shipping` or `pickup` and the stored option's
-  kind disagrees with it;
 - fail on `pickup_location` when `PickupLocations::missing()` is true;
 - otherwise pass.
 
-The second check exists because core never fails for want of a choice: it falls back to the
+A method and a stored option that disagree are core's to refuse: its
+`ValidateCartForOrderCreation` fails a `shipping` cart holding a pickup option and a `pickup`
+cart holding a courier option, so the checkout does not repeat the check. The pay boundary
+reports that refusal as `cart_not_orderable`.
+
+The check exists because core never fails for want of a choice: it falls back to the
 default pickup location. With several locations, collecting from one the customer did not
 choose is wrong, so the checkout makes the choice explicit.
 
@@ -150,7 +153,7 @@ choose is wrong, so the checkout makes the choice explicit.
 `PaymentConfirmationException('pickup_location_required')` ahead of the generic
 `cart_not_orderable`.
 
-The fingerprint covers `fulfilment` (the method key) and `pickup_location` (the chosen
+The fingerprint covers `fulfilment_method` (the method key) and `pickup_location` (the chosen
 location's public id, or null), so a change to either after the pay-boundary pin is a
 `fingerprint_mismatch`.
 
@@ -159,12 +162,12 @@ location's public id, or null), so a change to either after the pay-boundary pin
 `projectCheckout()` and the express start JSON response carry:
 
 ```
-fulfilment:        'shipping' | 'pickup'
+fulfilmentMethod:  'shipping' | 'pickup'
 pickupLocations:   [{ id, name, lines, location }]     // [] when none accept pickup
 pickupLocationId:  string | null                       // the chosen location's public id
 pickupOrigin:      { latitude, longitude } | null      // page projection only
 distanceUnit:      'mi' | 'km' | null                  // page projection only
-urls.fulfilment:      POST {path}/{session}/fulfilment        { fulfilment }
+urls.fulfilment:      POST {path}/{session}/fulfilment        { fulfilment_method }
 urls.pickupLocation:  POST {path}/{session}/pickup-location   { pickup_location }
 ```
 
@@ -174,7 +177,7 @@ urls.pickupLocation:  POST {path}/{session}/pickup-location   { pickup_location 
 
 ### F. UI
 
-`useCheckout.js` holds `state.fulfilment`, `state.pickupLocations` and `state.pickupLocationId`.
+`useCheckout.js` holds `state.fulfilmentMethod`, `state.pickupLocations` and `state.pickupLocationId`.
 `setFulfilment(method)` and `selectPickupLocation(id)` post optimistically and roll back on
 error. Derived values use the same vocabulary: `pickupOption`, `pickupAvailable`,
 `pickupUnavailable`, `pickupLocation`, `pickupLocationRequired`.
@@ -189,7 +192,7 @@ error. Derived values use the same vocabulary: `pickupOption`, `pickupAvailable`
 4. `pickupLocation` falls back to the only location when the cart names none, matching what
    core will do with the order.
 
-`mountExpress()` (host-page wallets) takes `fulfilment: 'shipping' | 'pickup'`.
+`mountExpress()` (host-page wallets) takes `fulfilmentMethod: 'shipping' | 'pickup'`.
 
 ### G. The host's cart page
 
@@ -234,7 +237,8 @@ Package (feature):
   option when the address arrives.
 - validation: several locations and none chosen blocks order creation on `pickup_location`
   and refuses pay with `pickup_location_required`; one location needs no choice; a method and
-  option that disagree fail on `fulfilment`; the fingerprint changes with the method and with
+  option that disagree are refused by core's validator and by the pay boundary as
+  `cart_not_orderable`; the fingerprint changes with the method and with
   the location.
 - transport: the page and the express start response project the keys in §E, and the routes
   store and reject as §C describes.

@@ -28,13 +28,13 @@ const props = defineProps({
   // is no checkout state to read. Without it the sheet assumes shipping, asks
   // for a shipping address and a rate, and writing that rate flips a
   // collected cart to shipping, dropping the customer's pickup location.
-  fulfilment: { type: String, default: null },
+  fulfilmentMethod: { type: String, default: null },
 })
 
 // No <LunarCheckout> ancestor on a host page: `optional: true` returns null
 // there instead of throwing, and every read below falls back to props.
 const checkout = useCheckout({ optional: true })
-const state = checkout?.state ?? { elements: [], fulfilment: 'shipping' }
+const state = checkout?.state ?? { elements: [], fulfilmentMethod: 'shipping' }
 const currency = computed(() => props.currency || state.currency || 'GBP')
 const amount = computed(() => props.amount ?? checkout?.breakdown?.value?.total ?? 0)
 
@@ -46,7 +46,7 @@ const sessionUrls = ref(props.urls || state.urls || null)
 // The start response projects the cart's own method (spec 0015 §E), which is
 // how a host that mounts the region without passing one still gets a sheet
 // that matches the cart.
-const startedFulfilment = ref(null)
+const startedFulfilmentMethod = ref(null)
 let mintPromise = null
 
 function ensureSession() {
@@ -60,7 +60,7 @@ function ensureSession() {
     mintPromise = postJson(props.startUrl, {}, 'Could not start checkout.')
       .then((data) => {
         sessionUrls.value = data.urls
-        startedFulfilment.value = data.fulfilment ?? null
+        startedFulfilmentMethod.value = data.fulfilmentMethod ?? null
 
         return data.urls
       })
@@ -129,7 +129,7 @@ async function postRedirect(url, body) {
 // the switch, where the start response is a snapshot of the cart as it was
 // when the session was minted. That snapshot covers a host that projects the
 // methods but not the fulfilment, and the checkout's own state covers checkout mode.
-const pickupMode = () => (props.fulfilment ?? startedFulfilment.value ?? state.fulfilment) === 'pickup'
+const pickupMode = () => (props.fulfilmentMethod ?? startedFulfilmentMethod.value ?? state.fulfilmentMethod) === 'pickup'
 
 function splitName(name) {
   const trimmed = (name || '').trim()

@@ -527,7 +527,7 @@ async function confirmAndPay() {
               </div>
 
               <!-- Deliver to -->
-              <div v-if="state.fulfilment === 'shipping'" class="xc-row" :class="{ editing: editing('address') }">
+              <div v-if="state.fulfilmentMethod === 'shipping'" class="xc-row" :class="{ editing: editing('address') }">
                 <div class="xc-row-head">
                   <span class="xc-row-ico"><Icon name="map-pin" :size="15" /></span>
                   <div class="xc-row-main">
@@ -657,7 +657,7 @@ async function confirmAndPay() {
               </div>
 
               <!-- Shipping method -->
-              <div v-if="state.fulfilment === 'shipping'" class="xc-row" :class="{ editing: editing('shipping') }">
+              <div v-if="state.fulfilmentMethod === 'shipping'" class="xc-row" :class="{ editing: editing('shipping') }">
                 <div class="xc-row-head">
                   <span class="xc-row-ico"><Icon name="truck" :size="15" /></span>
                   <div class="xc-row-main">
@@ -774,7 +774,7 @@ async function confirmAndPay() {
               <div class="xc-opt-divider"><span class="lbl">Optional</span></div>
 
               <div class="stack">
-                <div v-if="state.fulfilment === 'shipping'">
+                <div v-if="state.fulfilmentMethod === 'shipping'">
                   <div class="fl">
                     <textarea
                       id="gap-notes"

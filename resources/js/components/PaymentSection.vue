@@ -68,7 +68,7 @@ const panelFor = (method) => resolveElement(method.component)
            already the billing address (spec 0015 §F.1), so there is nothing
            to ask. Unticked: the customer's own billing address, captured here
            and stored on the cart before pay() pins the session. -->
-      <template v-if="state.fulfilment !== 'pickup'">
+      <template v-if="state.fulfilmentMethod !== 'pickup'">
         <label class="check" style="margin-top: 14px">
           <input v-model="state.billingSame" type="checkbox" @change="state.billingTouched = true" />
           <span class="box ico"><Icon name="check" /></span>

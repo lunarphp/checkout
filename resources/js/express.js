@@ -14,7 +14,7 @@ import StripeExpress from './components/payments/StripeExpress.vue'
 registerElement('stripe-express', StripeExpress)
 
 /**
- * Mounts the wallet region on a host page. `fulfilment` is the cart's own
+ * Mounts the wallet region on a host page. `fulfilmentMethod` is the cart's own
  * fulfilment method, 'shipping' or 'pickup' (spec 0015 §G): there is no
  * <LunarCheckout> ancestor to read it from here, and a wallet that assumes
  * shipping asks for a shipping address and a courier rate, which overwrites
@@ -23,19 +23,19 @@ registerElement('stripe-express', StripeExpress)
  * unmount function carries an `update()` the host calls when its own
  * projection changes.
  */
-export function mountExpress(el, { methods, startUrl, amount, currency = 'GBP', fulfilment = 'shipping' }) {
-  const cart = reactive({ fulfilment })
+export function mountExpress(el, { methods, startUrl, amount, currency = 'GBP', fulfilmentMethod = 'shipping' }) {
+  const cart = reactive({ fulfilmentMethod })
 
   const app = createApp({
-    render: () => h(ExpressWalletsHost, { methods, startUrl, amount, currency, fulfilment: cart.fulfilment }),
+    render: () => h(ExpressWalletsHost, { methods, startUrl, amount, currency, fulfilmentMethod: cart.fulfilmentMethod }),
   })
   app.mount(el)
 
   const unmount = () => app.unmount()
 
-  unmount.update = ({ fulfilment: method }) => {
+  unmount.update = ({ fulfilmentMethod: method }) => {
     if (method !== undefined) {
-      cart.fulfilment = method
+      cart.fulfilmentMethod = method
     }
   }
 

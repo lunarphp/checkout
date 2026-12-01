@@ -137,7 +137,7 @@ it('places an express pickup order from the basket page wallet', function () {
     //    what tells the wallet the cart is collected (spec 0015 §E).
     $start = $this->postJson(route('lunar.checkout.start'))->assertOk();
 
-    expect($start->json('fulfilment'))->toBe('pickup')
+    expect($start->json('fulfilmentMethod'))->toBe('pickup')
         ->and($start->json('pickupLocationId'))->toBe($dartford->public_id)
         ->and($start->json('pickupLocations'))->toHaveCount(2);
 

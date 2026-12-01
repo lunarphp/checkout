@@ -812,7 +812,7 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
             'shipping_address' => $this->addressIdentity($cart->shippingAddress),
             'billing_address' => $this->addressIdentity($cart->billingAddress),
             'shipping_option' => $cart->shippingAddress?->shipping_option,
-            'fulfilment' => PickupLocations::method($cart),
+            'fulfilment_method' => PickupLocations::method($cart),
             'pickup_location' => PickupLocations::chosen($cart)?->public_id,
             'coupon' => $cart->coupon_code,
             'amount_total' => $cart->total?->value ?? 0,

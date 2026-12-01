@@ -78,7 +78,7 @@ async function render(component, props) {
 const checked = (html) => (html.match(/aria-checked="true"/g) ?? []).length
 
 test('a delivered cart shows the delivery steps and no pickup section', async () => {
-  const html = await render(LunarCheckout, { checkout: checkout({ fulfilment: 'shipping', shippingId: 'standard' }) })
+  const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'shipping', shippingId: 'standard' }) })
 
   assert.match(html, /data-active="shipping"/)
   assert.match(html, /Delivery details/)
@@ -86,7 +86,7 @@ test('a delivered cart shows the delivery steps and no pickup section', async ()
 })
 
 test('a collected cart with several locations and none chosen asks for one', async () => {
-  const html = await render(LunarCheckout, { checkout: checkout({ fulfilment: 'pickup' }) })
+  const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'pickup' }) })
 
   assert.match(html, /data-active="pickup"/)
   assert.match(html, /Unit 4 · DA2 6EP/)
@@ -96,21 +96,21 @@ test('a collected cart with several locations and none chosen asks for one', asy
 })
 
 test('a collected cart marks the chosen location and stops asking', async () => {
-  const html = await render(LunarCheckout, { checkout: checkout({ fulfilment: 'pickup', pickupLocationId: dartford.id }) })
+  const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocationId: dartford.id }) })
 
   assert.doesNotMatch(html, /Choose where to collect to continue/)
   assert.equal(checked(html), 2, 'the fulfilment toggle and the chosen location')
 })
 
 test('a single location is shown read only, with nothing to choose', async () => {
-  const html = await render(LunarCheckout, { checkout: checkout({ fulfilment: 'pickup', pickupLocations: [dartford] }) })
+  const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocations: [dartford] }) })
 
   assert.match(html, /<strong>Dartford<\/strong>/)
   assert.doesNotMatch(html, /role="radiogroup" aria-label="Choose where to collect your order"/)
 })
 
 test('collection is unavailable when no location accepts pickup', async () => {
-  const html = await render(LunarCheckout, { checkout: checkout({ fulfilment: 'pickup', pickupLocations: [] }) })
+  const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocations: [] }) })
 
   assert.match(html, /Collection is not available right now/)
   assert.doesNotMatch(html, /for this address/)
@@ -118,20 +118,20 @@ test('collection is unavailable when no location accepts pickup', async () => {
 
 test('collection is unavailable when the address has no pickup option', async () => {
   const html = await render(LunarCheckout, {
-    checkout: checkout({ fulfilment: 'pickup', shippingId: null, shippingMethods: [{ id: 'standard', name: 'Standard delivery', sub: '', price: 495, pickup: false }] }),
+    checkout: checkout({ fulfilmentMethod: 'pickup', shippingId: null, shippingMethods: [{ id: 'standard', name: 'Standard delivery', sub: '', price: 495, pickup: false }] }),
   })
 
   assert.match(html, /Collection is not available for this address/)
 })
 
 test('the express confirm page shows where the order is collected from', async () => {
-  const chosen = await render(ExpressConfirm, { checkout: checkout({ fulfilment: 'pickup', pickupLocationId: dartford.id }) })
+  const chosen = await render(ExpressConfirm, { checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocationId: dartford.id }) })
 
   assert.match(chosen, /Collect from/)
   assert.match(chosen, /<span class="ln">Dartford<\/span>/)
   assert.doesNotMatch(chosen, /xc-row-label">Shipping method/)
 
-  const only = await render(ExpressConfirm, { checkout: checkout({ fulfilment: 'pickup', pickupLocations: [london] }) })
+  const only = await render(ExpressConfirm, { checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocations: [london] }) })
 
   assert.match(only, /<span class="ln">London<\/span>/)
 })
