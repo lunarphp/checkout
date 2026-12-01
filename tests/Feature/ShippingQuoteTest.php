@@ -28,7 +28,7 @@ it('quotes rates for a candidate address without persisting anything', function 
     ]);
 
     $response->assertOk()->assertJsonStructure([
-        'methods' => [['id', 'name', 'sub', 'price', 'collect']],
+        'methods' => [['id', 'name', 'sub', 'price', 'pickup']],
         'totals' => ['sub_total', 'shipping_total', 'tax_total', 'total'],
     ]);
 
@@ -55,7 +55,7 @@ it('quotes totals for a candidate option', function () {
 });
 
 it('prices the auto-selected first rate into a quote with no chosen option', function () {
-    $cart = CheckoutCart::orderable(collect: true);
+    $cart = CheckoutCart::orderable(pickup: true);
     $session = CheckoutCart::session($cart);
 
     // The only deliverable rate is priced. The Express Checkout Element shows

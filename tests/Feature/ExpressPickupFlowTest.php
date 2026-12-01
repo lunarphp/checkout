@@ -3,7 +3,6 @@
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Lunar\Checkout\Contracts\Actions\SetsFulfilment;
 use Lunar\Checkout\Contracts\PaymentMethodRegistry;
-use Lunar\Checkout\DataTypes\PickupPoint;
 use Lunar\Checkout\Models\CheckoutSession;
 use Lunar\Checkout\PaymentMethods\AbstractPaymentMethod;
 use Lunar\Checkout\States\CheckoutSession\Completed;
@@ -18,34 +17,33 @@ use Lunar\Core\Enums\PaymentIntentStatus;
 use Lunar\Core\Facades\CartSession;
 use Lunar\Core\Facades\Payments;
 use Lunar\Core\Models\Cart;
+use Lunar\Core\Models\Location;
 use Lunar\Core\Models\Order;
 use Lunar\Core\PaymentTypes\OfflinePayment;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
 use Lunar\Tests\Checkout\Utils\FakeIntents;
-use Lunar\Tests\Checkout\Utils\PickupPointsStub;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-afterEach(fn () => PickupPointsStub::unbind());
-
 /**
- * Host-mode express collect (spec 0013 §F, spec 0012 §F/§G): the wallet is
- * mounted on the basket page, so the cart already carries the mode and the
- * branch, the sheet asks for no shipping address, and the only address the
- * cart gets is the wallet's billing address. Its own gateway and method
- * classes so nothing here collides with the other express suites'.
+ * Host-mode express pickup (spec 0015 §F, spec 0012 §F/§G): the wallet is
+ * mounted on the basket page, so the cart already carries the fulfilment
+ * method and the pickup location, the sheet asks for no shipping address,
+ * and the only address the cart gets is the wallet's billing address. Its
+ * own gateway and method classes so nothing here collides with the other
+ * express suites'.
  */
-class CollectExpressGateway extends OfflinePayment implements CreatesPaymentIntents, SupportsPaymentHolds
+class PickupExpressGateway extends OfflinePayment implements CreatesPaymentIntents, SupportsPaymentHolds
 {
     public function createHold(Cart $cart): PaymentIntentDescriptor
     {
-        return new PaymentIntentDescriptor('hold_collect_'.$cart->id);
+        return new PaymentIntentDescriptor('hold_pickup_'.$cart->id);
     }
 
     public function createIntent(Cart $cart): PaymentIntentDescriptor
     {
-        return new PaymentIntentDescriptor('pi_collect_'.$cart->id);
+        return new PaymentIntentDescriptor('pi_pickup_'.$cart->id);
     }
 
     public function adjustHold(Cart $cart, string $reference, PriceValue $amount): HoldAdjustment
@@ -68,21 +66,21 @@ class CollectExpressGateway extends OfflinePayment implements CreatesPaymentInte
     }
 }
 
-class CollectExpressMethod extends AbstractPaymentMethod
+class PickupExpressMethod extends AbstractPaymentMethod
 {
     public function handle(): string
     {
-        return 'collect-wallet';
+        return 'pickup-wallet';
     }
 
     public function label(): string
     {
-        return 'Collect wallet';
+        return 'Pickup wallet';
     }
 
     public function driver(): string
     {
-        return 'collect-express-hold';
+        return 'pickup-express-hold';
     }
 
     public function requiresIntent(): bool
@@ -107,41 +105,41 @@ class CollectExpressMethod extends AbstractPaymentMethod
 }
 
 /**
- * A guest basket that chose collect and a branch before any address existed:
- * the state the cart page's own fulfilment endpoint leaves behind.
+ * A guest basket that chose pickup and a location before any address
+ * existed: the state the cart page's own fulfilment endpoint leaves behind.
+ *
+ * @return array{Cart, Location}
  */
-function collectBasket(): Cart
+function pickupBasket(): array
 {
-    Payments::extend('collect-express-hold', fn () => app(CollectExpressGateway::class));
-    app(PaymentMethodRegistry::class)->add(CollectExpressMethod::class);
+    Payments::extend('pickup-express-hold', fn () => app(PickupExpressGateway::class));
+    app(PaymentMethodRegistry::class)->add(PickupExpressMethod::class);
 
-    PickupPointsStub::bind([
-        new PickupPoint('london', 'London', ['Camberwell']),
-        new PickupPoint('dartford', 'Dartford', ['DA2 6EP']),
-    ]);
+    CheckoutCart::pickupLocation('London', ['city' => 'Camberwell']);
+    $dartford = CheckoutCart::pickupLocation('Dartford', ['postcode' => 'DA2 6EP']);
 
-    $cart = CheckoutCart::orderable(collect: true);
+    $cart = CheckoutCart::orderable(pickup: true);
     $cart->addresses()->delete();
     $cart = $cart->refresh();
 
-    app(SetsFulfilment::class)->execute($cart, 'collect', 'dartford');
+    app(SetsFulfilment::class)->execute($cart, 'pickup', $dartford);
 
     $cart = $cart->refresh();
     CartSession::use($cart);
 
-    return $cart;
+    return [$cart, $dartford];
 }
 
-it('places an express collect order from the basket page wallet', function () {
-    $cart = collectBasket();
+it('places an express pickup order from the basket page wallet', function () {
+    [$cart, $dartford] = pickupBasket();
 
     // 1. The sheet's first interaction mints the session; its JSON answer is
-    //    what tells the wallet the cart collects (spec 0013 §E).
+    //    what tells the wallet the cart is collected (spec 0015 §E).
     $start = $this->postJson(route('lunar.checkout.start'))->assertOk();
 
-    expect($start->json('fulfilment'))->toBe('collect')
-        ->and($start->json('pickupPointId'))->toBe('dartford')
-        ->and($start->json('pickupPoints'))->toHaveCount(2);
+    expect($start->json('fulfilmentMethod'))->toBe('pickup')
+        ->and($start->json('pickupLocationId'))->toBe($dartford->public_id)
+        ->and($start->json('pickupLocations'))->toHaveCount(2);
 
     $uuid = $start->json('uuid');
 
@@ -149,9 +147,9 @@ it('places an express collect order from the basket page wallet', function () {
     //    sheet), which is what lets the pay boundary reach the customer.
     $this->post($start->json('urls.contact'), ['email' => 'terry@example.com'])->assertRedirect();
 
-    //    Collect mode writes no shipping address and no shipping rate: the
-    //    wallet's billing address is the only one, mirrored server-side onto
-    //    the shipping row so the collect option can be stored.
+    //    A collected cart writes no shipping address and no shipping rate:
+    //    the wallet's billing address is the only one, mirrored server-side
+    //    onto the shipping row so the pickup option can be stored.
     $this->postJson($start->json('urls.billingAddress'), [
         'first_name' => 'Terry',
         'last_name' => 'Sparks',
@@ -163,18 +161,18 @@ it('places an express collect order from the basket page wallet', function () {
 
     // 3. The hold, minted against the cart the writes left behind.
     $this->postJson($start->json('urls.paymentIntent'), [
-        'payment_method' => 'collect-wallet',
+        'payment_method' => 'pickup-wallet',
         'mode' => 'hold',
     ])->assertOk();
 
     // 4. Confirm & pay. Without the mirror above the cart has no address and
-    //    no collect option, and the boundary refuses it as not orderable.
+    //    no pickup option, and the boundary refuses it as not orderable.
     $session = CheckoutSession::query()->where('uuid', $uuid)->firstOrFail();
 
-    expect($session->payment_intent_ref)->toBe('hold_collect_'.$cart->id);
+    expect($session->payment_intent_ref)->toBe('hold_pickup_'.$cart->id);
 
     $this->postJson(route('lunar.checkout.pay', $uuid), [
-        'payment_method' => 'collect-wallet',
+        'payment_method' => 'pickup-wallet',
         'fingerprint' => CheckoutCart::fingerprint($session),
     ])->assertOk()
         ->assertJsonPath('pinned', true);
@@ -183,12 +181,10 @@ it('places an express collect order from the basket page wallet', function () {
     $this->get(route('lunar.checkout.processing', $uuid));
 
     $order = Order::query()->firstOrFail();
-    $line = $order->shippingLines()->firstOrFail();
 
     expect($session->refresh()->status)->toBeInstanceOf(Completed::class)
-        ->and($line->meta['pickup'])->toBeTrue()
-        ->and($line->meta['pickup_point']['handle'])->toBe('dartford')
-        ->and($order->meta['fulfilment'])->toBe('collect')
+        ->and($order->isPickup())->toBeTrue()
+        ->and($order->pickup_location_id)->toBe($dartford->id)
         ->and($order->shippingAddress->contact_email)->toBe('terry@example.com')
         ->and($order->billingAddress->contact_email)->toBe('terry@example.com');
 });

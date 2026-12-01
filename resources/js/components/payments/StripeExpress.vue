@@ -24,17 +24,17 @@ const props = defineProps({
   amount: { type: Number, default: null },
   currency: { type: String, default: null },
   startUrl: { type: String, default: null },
-  // Host mode only (spec 0013 §G): the cart's fulfilment mode, which there is
-  // no checkout state to read. Without it the sheet assumes delivery, asks
+  // Host mode only (spec 0015 §G): the cart's fulfilment method, which there
+  // is no checkout state to read. Without it the sheet assumes shipping, asks
   // for a shipping address and a rate, and writing that rate flips a
-  // collecting cart to delivery, dropping the customer's branch.
-  fulfilment: { type: String, default: null },
+  // collected cart to shipping, dropping the customer's pickup location.
+  fulfilmentMethod: { type: String, default: null },
 })
 
 // No <LunarCheckout> ancestor on a host page: `optional: true` returns null
 // there instead of throwing, and every read below falls back to props.
 const checkout = useCheckout({ optional: true })
-const state = checkout?.state ?? { elements: [], fulfilment: 'delivery' }
+const state = checkout?.state ?? { elements: [], fulfilmentMethod: 'shipping' }
 const currency = computed(() => props.currency || state.currency || 'GBP')
 const amount = computed(() => props.amount ?? checkout?.breakdown?.value?.total ?? 0)
 
@@ -43,10 +43,10 @@ const amount = computed(() => props.amount ?? checkout?.breakdown?.value?.total 
 // no-op once one set of urls exists, so a host page's second click reuses
 // the same session rather than minting another.
 const sessionUrls = ref(props.urls || state.urls || null)
-// The start response projects the cart's own mode (spec 0013 §E), which is
+// The start response projects the cart's own method (spec 0015 §E), which is
 // how a host that mounts the region without passing one still gets a sheet
 // that matches the cart.
-const startedFulfilment = ref(null)
+const startedFulfilmentMethod = ref(null)
 let mintPromise = null
 
 function ensureSession() {
@@ -60,7 +60,7 @@ function ensureSession() {
     mintPromise = postJson(props.startUrl, {}, 'Could not start checkout.')
       .then((data) => {
         sessionUrls.value = data.urls
-        startedFulfilment.value = data.fulfilment ?? null
+        startedFulfilmentMethod.value = data.fulfilmentMethod ?? null
 
         return data.urls
       })
@@ -128,8 +128,8 @@ async function postRedirect(url, body) {
 // The host page's own projection first: it is kept current by whatever owns
 // the switch, where the start response is a snapshot of the cart as it was
 // when the session was minted. That snapshot covers a host that projects the
-// methods but not the mode, and the checkout's own state covers checkout mode.
-const collectMode = () => (props.fulfilment ?? startedFulfilment.value ?? state.fulfilment) === 'collect'
+// methods but not the fulfilment, and the checkout's own state covers checkout mode.
+const pickupMode = () => (props.fulfilmentMethod ?? startedFulfilmentMethod.value ?? state.fulfilmentMethod) === 'pickup'
 
 function splitName(name) {
   const trimmed = (name || '').trim()
@@ -155,8 +155,8 @@ function addressPayload(name, address, phone) {
 }
 
 // Persist everything the wallet shared, in order: contact (unless already
-// signed in), shipping address, billing address, shipping option. Collect
-// mode skips both shipping writes (there is no delivery address to store).
+// signed in), shipping address, billing address, shipping option. A collected
+// cart skips both shipping writes (there is no delivery address to store).
 // `session` is the (by now minted) session urls: checkout mode's contact
 // write goes through the contact ELEMENT's own props (it may already be
 // filled in for a signed-in customer); host mode has no such element, so it
@@ -171,7 +171,7 @@ async function persistWalletData(event, session) {
     await postRedirect(contactUrl, { email })
   }
 
-  if (!collectMode() && event.shippingAddress) {
+  if (!pickupMode() && event.shippingAddress) {
     await postRedirect(
       session.shippingAddress,
       addressPayload(event.shippingAddress.name, event.shippingAddress.address, event.billingDetails?.phone),
@@ -184,7 +184,7 @@ async function persistWalletData(event, session) {
     'Your billing address could not be saved.',
   )
 
-  if (!collectMode() && event.shippingRate?.id) {
+  if (!pickupMode() && event.shippingRate?.id) {
     await postRedirect(session.shippingOption, { shipping_option: event.shippingRate.id })
   }
 }
@@ -220,8 +220,8 @@ onMounted(async () => {
 
       event.resolve({
         emailRequired: true,
-        shippingAddressRequired: !collectMode(),
-        shippingRates: collectMode() ? undefined : [{ id: 'pending', displayName: 'Calculating', amount: 0 }],
+        shippingAddressRequired: !pickupMode(),
+        shippingRates: pickupMode() ? undefined : [{ id: 'pending', displayName: 'Calculating', amount: 0 }],
       })
     })
 
@@ -239,7 +239,7 @@ onMounted(async () => {
         })
 
         const rates = quote.methods
-          .filter((m) => !m.collect)
+          .filter((m) => !m.pickup)
           .map((m) => ({ id: m.id, displayName: m.name, amount: m.price }))
 
         if (!rates.length) {

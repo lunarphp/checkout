@@ -63,14 +63,14 @@ Route::middleware(config('lunar.checkout.middleware', ['web']))
         Route::post($path.'/{session}/shipping-option', [CheckoutController::class, 'storeShippingOption'])
             ->name('lunar.checkout.shipping-option.store');
 
-        // Record the fulfilment mode (delivery / collect) and, when the host
-        // offers pickup points, which one (spec 0013 §E). Both are cart
-        // state written through the driver, like the shipping option.
+        // Record the fulfilment method (shipping / pickup) and, when more
+        // than one location accepts pickup, which one (spec 0015 §E). Both
+        // are cart state written through the driver, like the shipping option.
         Route::post($path.'/{session}/fulfilment', [CheckoutController::class, 'storeFulfilment'])
             ->name('lunar.checkout.fulfilment.store');
 
-        Route::post($path.'/{session}/pickup-point', [CheckoutController::class, 'storePickupPoint'])
-            ->name('lunar.checkout.pickup-point.store');
+        Route::post($path.'/{session}/pickup-location', [CheckoutController::class, 'storePickupLocation'])
+            ->name('lunar.checkout.pickup-location.store');
 
         // Store the billing address (same payload shape as shipping). The
         // frontend defaults to copying the delivery address; a later billing

@@ -123,7 +123,7 @@ interface GuardsPayment
   method a host later decides to guard.
 - The projection adds `paymentBlocker: ?string` to each entry in `paymentMethods`. The
   client disables the pay button while the active method's blocker is non-null and shows the
-  message inline, the same pattern as `pickupPointRequired` (spec 0013 §F). The reason is
+  message inline, the same pattern as `pickupLocationRequired` (spec 0015 §F). The reason is
   computed server-side on every projection, so it tracks element edits through the existing
   partial reloads.
 - `OnAccount::paymentBlocker()` returns null unless `requireReference` is on and

@@ -197,13 +197,14 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Pickup points
+    | Pickup locations
     |--------------------------------------------------------------------------
     |
-    | `distance_unit` is how far each branch is shown: 'mi', 'km', or null to
-    | follow the delivery country (miles for GB and US, kilometres elsewhere).
-    | Distances only appear when the points carry coordinates and the customer
-    | is located, by the host's LocatesCustomer provider or by the browser.
+    | `distance_unit` is how far each pickup location is shown: 'mi', 'km', or
+    | null to follow the delivery country (miles for GB and US, kilometres
+    | elsewhere). Distances only appear when a location's meta carries
+    | `latitude` and `longitude` and the customer is located, by the host's
+    | LocatesCustomer binding or by the browser.
     |
     */
 

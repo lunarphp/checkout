@@ -21,7 +21,7 @@ const cheapestDelivery = computed(() =>
 watch(
   () => [state.addressValid, state.shippingId, cheapestDelivery.value?.id],
   () => {
-    if (state.fulfilment === 'delivery' && state.addressValid && !state.shippingId && cheapestDelivery.value) {
+    if (state.fulfilmentMethod === 'shipping' && state.addressValid && !state.shippingId && cheapestDelivery.value) {
       selectShipping(cheapestDelivery.value.id)
     }
   },

@@ -4,6 +4,7 @@ namespace Lunar\Checkout\Contracts;
 
 use Lunar\Checkout\DataObjects\CartSnapshot;
 use Lunar\Checkout\DataObjects\CheckoutAddress;
+use Lunar\Checkout\DataTypes\PickupLocation;
 use Lunar\Checkout\Drivers\AbstractCheckoutDriver;
 use Lunar\Checkout\Exceptions\CheckoutSessionConflictException;
 use Lunar\Checkout\Exceptions\CheckoutSessionNotOperableException;
@@ -104,19 +105,20 @@ interface CheckoutDriver
     public function setShippingOption(CheckoutSession $session, string $identifier): CartSnapshot;
 
     /**
-     * Record the customer's fulfilment mode (spec 0013 §B). `collect` stores
-     * the cart's collect option as soon as a shipping address row exists and
-     * auto-selects a single offered point; `delivery` forgets the point and
-     * hands the option to the first courier.
+     * Record the cart-wide fulfilment method (spec 0015 §C). `pickup` stores
+     * a pickup shipping option as soon as a shipping address row exists and
+     * chooses the pickup location when there is only one; `shipping` clears
+     * the pickup location and hands the option to the first courier.
      *
-     * @param  'delivery'|'collect'  $mode
+     * @param  'shipping'|'pickup'  $method  A Lunar fulfilment method key.
      */
-    public function setFulfilment(CheckoutSession $session, string $mode): CartSnapshot;
+    public function setFulfilment(CheckoutSession $session, string $method): CartSnapshot;
 
     /**
-     * Choose one of the host's offered pickup points by handle.
+     * Choose where the cart is collected from, by the pickup location's id as
+     * {@see getPickupLocations()} projects it.
      */
-    public function setPickupPoint(CheckoutSession $session, string $handle): CartSnapshot;
+    public function setPickupLocation(CheckoutSession $session, string $locationId): CartSnapshot;
 
     public function applyCoupon(CheckoutSession $session, string $code): CartSnapshot;
 
@@ -141,13 +143,18 @@ interface CheckoutDriver
 
     public function getSelectedShippingOption(CheckoutSession $session): ?string;
 
-    /** @return 'delivery'|'collect' */
+    /** @return 'shipping'|'pickup' */
     public function getFulfilment(CheckoutSession $session): string;
 
-    /** @return list<array{id: string, name: string, lines: list<string>}> */
-    public function getPickupPoints(CheckoutSession $session): array;
+    /**
+     * The places the cart can be collected from, each a
+     * {@see PickupLocation} as an array.
+     *
+     * @return list<array{id: string, name: string, lines: list<string>, location: array{latitude: float, longitude: float}|null}>
+     */
+    public function getPickupLocations(CheckoutSession $session): array;
 
-    public function getSelectedPickupPoint(CheckoutSession $session): ?string;
+    public function getSelectedPickupLocation(CheckoutSession $session): ?string;
 
     /**
      * @return list<array<string, mixed>>

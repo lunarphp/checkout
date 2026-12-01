@@ -324,7 +324,48 @@ everything in between behaves identically.
 
 ---
 
-## 8. Developing this package
+## 8. Click and collect (spec 0015)
+
+The checkout uses Lunar's own click-and-collect model. There is no checkout
+contract to bind.
+
+- **Where customers collect.** Every `Lunar\Core\Models\Location` with
+  `accepts_pickup` set is offered. With one, the checkout chooses it. With
+  several, the customer must choose before paying. With none, collection is
+  unavailable.
+- **What the cart holds.** `carts.fulfilment_method` (`shipping` or `pickup`,
+  Lunar's fulfilment method keys) and `carts.pickup_location_id`. The checkout
+  writes nothing to `cart.meta`.
+- **What the order holds.** Core writes `orders.pickup_location_id`, so
+  `$order->pickupLocation` and `$order->isPickup()` answer for a placed order.
+- **A pickup shipping option.** Lunar still needs one on the cart, for example
+  a table-rate method that uses the `pickup` driver.
+
+To offer the switch on your own basket page, call the same action the checkout
+uses. It sets the method and the location through Lunar's cart setters and
+keeps the stored shipping option in agreement:
+
+```php
+use Lunar\Checkout\Contracts\Actions\SetsFulfilment;
+use Lunar\Core\Drivers\FulfilmentMethods\Pickup;
+use Lunar\Core\Models\Location;
+
+$location = Location::query()->acceptsPickup()->where('public_id', $request->input('pickup_location'))->first();
+
+app(SetsFulfilment::class)->execute($cart, Pickup::KEY, $location);
+```
+
+**Distances.** Lunar keeps no coordinates on a location. Put `latitude` and
+`longitude` in the location's `meta` and the checkout shows how far each one
+is, once it knows where the customer is. Bind
+`Lunar\Checkout\Contracts\LocatesCustomer` to supply that from the cart (by
+geocoding the shipping postcode, say). Without it the checkout offers the
+browser's location. `lunar.checkout.pickup.distance_unit` picks miles or
+kilometres.
+
+---
+
+## 9. Developing this package
 
 ```bash
 npm install

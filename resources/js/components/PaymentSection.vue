@@ -64,11 +64,11 @@ const panelFor = (method) => resolveElement(method.component)
         :method="activePaymentMethod"
       />
 
-      <!-- Delivery only: a collecting customer's step 2 is "Your details" and
-           already the billing address (spec 0013 §F.1), so there is nothing
+      <!-- Shipping only: a collecting customer's step 2 is "Your details" and
+           already the billing address (spec 0015 §F.1), so there is nothing
            to ask. Unticked: the customer's own billing address, captured here
            and stored on the cart before pay() pins the session. -->
-      <template v-if="state.fulfilment !== 'collect'">
+      <template v-if="state.fulfilmentMethod !== 'pickup'">
         <label class="check" style="margin-top: 14px">
           <input v-model="state.billingSame" type="checkbox" @change="state.billingTouched = true" />
           <span class="box ico"><Icon name="check" /></span>

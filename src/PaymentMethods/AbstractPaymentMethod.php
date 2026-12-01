@@ -16,7 +16,7 @@ use Lunar\Core\Models\Cart;
  *
  *     public function isAvailable(Cart $cart): bool
  *     {
- *         return (bool) $cart->getShippingOption()?->pickup;
+ *         return (bool) $cart->getShippingOption()?->isPickup();
  *     }
  */
 abstract class AbstractPaymentMethod implements PaymentMethod

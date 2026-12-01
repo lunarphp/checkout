@@ -19,7 +19,7 @@ const { state, storeElement, registerPendingWrite } = useCheckout()
 // One notes field whatever the fulfilment: it lands on the order as order
 // notes either way. The hint says what is useful to write for this mode.
 const notesHint = computed(() =>
-  state.fulfilment === 'collect'
+  state.fulfilmentMethod === 'pickup'
     ? 'Anything the branch should know before you arrive.'
     : 'Access, gate codes, where to leave it, who to ask for.',
 )

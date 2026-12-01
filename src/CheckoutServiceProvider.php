@@ -33,14 +33,12 @@ use Lunar\Checkout\Listeners\CompleteSessionOnPaymentSuccess;
 use Lunar\Checkout\Managers\AddressLookupManager;
 use Lunar\Checkout\Managers\CheckoutSessionManager;
 use Lunar\Checkout\Session\SessionElementStore;
-use Lunar\Checkout\Shipping\PickupPointModifier;
 use Lunar\Checkout\States\CheckoutSession\DefaultCheckoutSessionStateConfig;
 use Lunar\Checkout\Support\CheckoutAssets;
-use Lunar\Checkout\Validation\Cart\PickupPointRequired;
+use Lunar\Checkout\Validation\Cart\PickupLocationRequired;
 use Lunar\Core\Enums\StepList;
 use Lunar\Core\Events\PaymentAttemptEvent;
 use Lunar\Core\Facades\Steps;
-use Lunar\Core\Modifiers\ShippingModifiers;
 use Lunar\Shipping\Models\ShippingZone;
 
 class CheckoutServiceProvider extends ServiceProvider
@@ -162,15 +160,12 @@ class CheckoutServiceProvider extends ServiceProvider
 
         $this->mergeConfigFrom(__DIR__.'/../config/checkout.php', 'lunar.checkout');
 
-        // Spec 0013 §C: the chosen pickup point rides on the collect
-        // option's meta so core stamps it onto the shipping order line.
-        $this->app->make(ShippingModifiers::class)->add(PickupPointModifier::class);
-
-        // Spec 0013 §D: order creation refuses a collect cart with no chosen
-        // point through core's step registry, so canCreateOrder() is the
-        // authority for every caller, not only this package's pay boundary.
-        // append() skips a step already listed, so a second boot is harmless.
-        Steps::for(StepList::OrderCreateValidation)->append(PickupPointRequired::class);
+        // Spec 0015 §D: order creation refuses a collected cart that has
+        // several pickup locations to choose from and none chosen, through
+        // core's step registry, so canCreateOrder() is the authority for
+        // every caller, not only this package's pay boundary. append() skips
+        // a step already listed, so a second boot is harmless.
+        Steps::for(StepList::OrderCreateValidation)->append(PickupLocationRequired::class);
 
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'lunar-checkout');
 

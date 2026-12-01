@@ -56,8 +56,8 @@ it('blocks and explains the CTA on both pages when nothing delivers', function (
         // Pay answers with the reason rather than letting the boundary refuse.
         ->and($store)->toContain('state.payError = deliveryUnavailableMessage.value')
         ->and($page)->toContain('v-else-if="deliveryUnavailable"')
-        ->and(substr_count($page, 'collectUnavailable || deliveryUnavailable'))->toBe(2)
-        ->and(substr_count($express, 'collectUnavailable || deliveryUnavailable'))->toBe(2)
+        ->and(substr_count($page, 'pickupUnavailable || deliveryUnavailable'))->toBe(2)
+        ->and(substr_count($express, 'pickupUnavailable || deliveryUnavailable'))->toBe(2)
         ->and($express)->toContain('payError.value = deliveryUnavailableMessage.value')
         // A zero charge because nothing delivers is not free delivery.
         ->and($summary)->toContain('<span v-if="deliveryUnavailable" class="v ship-none">Unavailable</span>');

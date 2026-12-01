@@ -320,7 +320,7 @@
     box-shadow: var(--shadow-sm);
     transition: transform var(--dur-base) var(--ease-out);
   }
-  .seg[data-active='collect'] .seg-thumb {
+  .seg[data-active='pickup'] .seg-thumb {
     transform: translateX(calc(100% + 4px));
   }
   .seg-btn {

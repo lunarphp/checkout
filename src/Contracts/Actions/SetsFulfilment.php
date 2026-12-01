@@ -4,20 +4,21 @@ namespace Lunar\Checkout\Contracts\Actions;
 
 use Illuminate\Validation\ValidationException;
 use Lunar\Core\Models\Cart;
+use Lunar\Core\Models\Location;
 
 /**
- * The only writer of a cart's fulfilment mode and pickup point
- * (spec 0013 §B). Takes a cart, not a session, so a host's basket page can
- * call it before any checkout session exists (§G).
+ * The checkout's only writer of a cart's fulfilment method and pickup
+ * location (spec 0015 §C). Takes a cart, not a session, so a host's basket
+ * page can call it before any checkout session exists.
  */
 interface SetsFulfilment
 {
     /**
-     * @param  'delivery'|'collect'  $mode
+     * @param  'shipping'|'pickup'  $method  A Lunar fulfilment method key.
      *
-     * @throws ValidationException on an unknown mode
-     *                             (`fulfilment`) or a point the provider does not offer
-     *                             (`pickup_point`)
+     * @throws ValidationException on a method the checkout does not toggle
+     *                             (`fulfilment_method`) or a location that does not
+     *                             accept pickup (`pickup_location`)
      */
-    public function execute(Cart $cart, string $mode, ?string $pickupPoint = null): Cart;
+    public function execute(Cart $cart, string $method, ?Location $pickupLocation = null): Cart;
 }

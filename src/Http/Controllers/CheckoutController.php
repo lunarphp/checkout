@@ -40,13 +40,15 @@ use Lunar\Checkout\States\CheckoutSession\Cancelled;
 use Lunar\Checkout\States\CheckoutSession\Completed;
 use Lunar\Checkout\States\CheckoutSession\Open;
 use Lunar\Checkout\States\CheckoutSession\PaymentProcessing;
-use Lunar\Checkout\Support\PickupPoints;
+use Lunar\Checkout\Support\PickupLocations;
 use Lunar\Core\Contracts\CreatesPaymentIntents;
 use Lunar\Core\Contracts\ReconcilesPaymentIntents;
 use Lunar\Core\Contracts\SupportsPaymentHolds;
 use Lunar\Core\Contracts\SyncsPaymentIntents;
 use Lunar\Core\DataObjects\PaymentIntentSnapshot;
 use Lunar\Core\DataObjects\PriceValue;
+use Lunar\Core\Drivers\FulfilmentMethods\Pickup;
+use Lunar\Core\Drivers\FulfilmentMethods\Shipping;
 use Lunar\Core\Enums\HoldAdjustment;
 use Lunar\Core\Enums\PaymentIntentStatus;
 use Lunar\Core\Exceptions\PaymentIntentException;
@@ -111,14 +113,14 @@ class CheckoutController extends Controller
         if ($request->expectsJson()) {
             return response()->json([
                 'uuid' => $session->uuid,
-                'fulfilment' => $checkoutDriver->getFulfilment($session),
-                'pickupPoints' => $checkoutDriver->getPickupPoints($session),
-                'pickupPointId' => $checkoutDriver->getSelectedPickupPoint($session),
+                'fulfilmentMethod' => $checkoutDriver->getFulfilment($session),
+                'pickupLocations' => $checkoutDriver->getPickupLocations($session),
+                'pickupLocationId' => $checkoutDriver->getSelectedPickupLocation($session),
                 'urls' => Arr::only(
                     array_merge($this->sessionUrls($session), [
                         'contact' => route('lunar.checkout.contact.store', $session->uuid),
                     ]),
-                    ['quote', 'paymentIntent', 'shippingAddress', 'billingAddress', 'shippingOption', 'fulfilment', 'pickupPoint', 'confirm', 'contact'],
+                    ['quote', 'paymentIntent', 'shippingAddress', 'billingAddress', 'shippingOption', 'fulfilment', 'pickupLocation', 'confirm', 'contact'],
                 ),
             ]);
         }
@@ -481,19 +483,19 @@ class CheckoutController extends Controller
                 'name' => $option['name'],
                 'sub' => $option['description'],
                 'price' => $option['price'] ?? 0,
-                'collect' => (bool) ($option['collect'] ?? false),
+                'pickup' => (bool) ($option['pickup'] ?? false),
             ], $driver->getShippingOptions($session)),
             'shippingId' => $driver->getSelectedShippingOption($session),
-            // Spec 0013 §E. The mode is server state (a reload must not fall
-            // back to delivery while the cart holds the collect option); the
-            // points are the host's; the selection is the cart's.
-            'fulfilment' => $driver->getFulfilment($session),
-            'pickupPoints' => $driver->getPickupPoints($session),
-            'pickupPointId' => $driver->getSelectedPickupPoint($session),
-            // Where the customer is, when the host can say, so the branch
+            // Spec 0015 §E. The fulfilment method is server state (a reload
+            // must not fall back to shipping while the cart is collected);
+            // the locations are Lunar's; the selection is the cart's.
+            'fulfilmentMethod' => $driver->getFulfilment($session),
+            'pickupLocations' => $driver->getPickupLocations($session),
+            'pickupLocationId' => $driver->getSelectedPickupLocation($session),
+            // Where the customer is, when the host can say, so the location
             // list can lead with the nearest; the unit is the host's choice
             // or, null, follows the delivery country in the browser.
-            'pickupOrigin' => PickupPoints::origin($cart)?->toArray(),
+            'pickupOrigin' => PickupLocations::origin($cart)?->toArray(),
             'distanceUnit' => config('lunar.checkout.pickup.distance_unit'),
             'shippingAddress' => $shippingAddress = $driver->getShippingAddress($session),
             // A postcode alone (kept from a basket delivery estimate) prefills
@@ -558,7 +560,7 @@ class CheckoutController extends Controller
             'billingAddress' => route('lunar.checkout.billing-address.store', $session->uuid),
             'shippingOption' => route('lunar.checkout.shipping-option.store', $session->uuid),
             'fulfilment' => route('lunar.checkout.fulfilment.store', $session->uuid),
-            'pickupPoint' => route('lunar.checkout.pickup-point.store', $session->uuid),
+            'pickupLocation' => route('lunar.checkout.pickup-location.store', $session->uuid),
             'paymentIntent' => route('lunar.checkout.payment-intent.store', $session->uuid),
             'pay' => route('lunar.checkout.pay', $session->uuid),
             'paymentRelease' => route('lunar.checkout.payment-release', $session->uuid),
@@ -693,7 +695,7 @@ class CheckoutController extends Controller
                 $chosen = $data['shipping_option'] ?? null;
 
                 if (empty($chosen)) {
-                    $chosen = collect($options)->firstWhere('collect', false)['identifier'] ?? null;
+                    $chosen = collect($options)->firstWhere('pickup', false)['identifier'] ?? null;
                 }
 
                 if (! empty($chosen)) {
@@ -706,7 +708,7 @@ class CheckoutController extends Controller
                         'name' => $option['name'],
                         'sub' => $option['description'],
                         'price' => $option['price'] ?? 0,
-                        'collect' => (bool) ($option['collect'] ?? false),
+                        'pickup' => (bool) ($option['pickup'] ?? false),
                     ], $options),
                     'totals' => $checkoutDriver->getTotals($session),
                 ];
@@ -914,7 +916,7 @@ class CheckoutController extends Controller
     }
 
     /**
-     * Record the fulfilment mode (delivery / collect), spec 0013 §E. Cart
+     * Record the fulfilment method (shipping / pickup), spec 0015 §E. Cart
      * state written through the driver, same shape as storeShippingOption
      * above: ownership only, no ensureOperable (the driver's operableCart()
      * already covers a frozen/terminal session).
@@ -923,25 +925,25 @@ class CheckoutController extends Controller
     {
         $this->ensureOwnership($session);
 
-        $data = $request->validate(['fulfilment' => ['required', 'string', 'in:delivery,collect']]);
+        $data = $request->validate(['fulfilment_method' => ['required', 'string', Rule::in([Shipping::KEY, Pickup::KEY])]]);
 
-        $checkoutDriver->setFulfilment($session, $data['fulfilment']);
+        $checkoutDriver->setFulfilment($session, $data['fulfilment_method']);
 
         return back();
     }
 
     /**
-     * Record which pickup point the customer picked, spec 0013 §E. The
-     * driver validates the handle against the host's offered points before
-     * writing it to the cart.
+     * Record where the customer collects from, spec 0015 §E. The driver
+     * checks the id against the locations that accept pickup before writing
+     * it to the cart.
      */
-    public function storePickupPoint(Request $request, CheckoutSessionModel $session, CheckoutDriver $checkoutDriver): RedirectResponse
+    public function storePickupLocation(Request $request, CheckoutSessionModel $session, CheckoutDriver $checkoutDriver): RedirectResponse
     {
         $this->ensureOwnership($session);
 
-        $data = $request->validate(['pickup_point' => ['required', 'string']]);
+        $data = $request->validate(['pickup_location' => ['required', 'string']]);
 
-        $checkoutDriver->setPickupPoint($session, $data['pickup_point']);
+        $checkoutDriver->setPickupLocation($session, $data['pickup_location']);
 
         return back();
     }
@@ -1485,7 +1487,7 @@ class CheckoutController extends Controller
         return match ($e->reason) {
             'fingerprint_mismatch' => 'Your order changed while you were checking out. Check the details above and try again.',
             'cart_not_orderable' => 'Your order cannot be placed right now. Check the details above and try again.',
-            'pickup_point_required' => 'Choose where you would like to collect your order, then try again.',
+            'pickup_location_required' => 'Choose where you would like to collect your order, then try again.',
             'shipping_option_required' => 'We cannot deliver to this address. Change the delivery address to continue.',
             'contact_required' => 'Enter your email address so we can send your order confirmation, then try again.',
             default => 'The payment could not be started. Refresh the page and try again.',

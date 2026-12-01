@@ -6,14 +6,14 @@ const { state, setFulfilment } = useCheckout()
 </script>
 
 <template>
-  <div class="seg" :data-active="state.fulfilment" role="radiogroup" aria-label="How would you like your order?">
+  <div class="seg" :data-active="state.fulfilmentMethod" role="radiogroup" aria-label="How would you like your order?">
     <span class="seg-thumb" aria-hidden="true"></span>
     <button
       type="button"
       class="seg-btn"
       role="radio"
-      :aria-checked="state.fulfilment === 'delivery'"
-      @click="setFulfilment('delivery')"
+      :aria-checked="state.fulfilmentMethod === 'shipping'"
+      @click="setFulfilment('shipping')"
     >
       <span class="ico"><Icon name="truck" :size="17" /></span> Deliver
     </button>
@@ -21,8 +21,8 @@ const { state, setFulfilment } = useCheckout()
       type="button"
       class="seg-btn"
       role="radio"
-      :aria-checked="state.fulfilment === 'collect'"
-      @click="setFulfilment('collect')"
+      :aria-checked="state.fulfilmentMethod === 'pickup'"
+      @click="setFulfilment('pickup')"
     >
       <span class="ico"><Icon name="store" :size="17" /></span> Click &amp; collect
     </button>
