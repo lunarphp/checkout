@@ -15,6 +15,7 @@ use Lunar\Core\Models\Country;
 use Lunar\Core\Models\Currency;
 use Lunar\Core\Models\CustomerGroup;
 use Lunar\Core\Models\Language;
+use Lunar\Core\Models\Location;
 use Lunar\Core\Models\Price;
 use Lunar\Core\Models\ProductVariant;
 use Lunar\Core\Models\TaxClass;
@@ -95,7 +96,7 @@ class CheckoutCart
             identifier: $collect ? 'collection' : 'standard',
             price: new PriceValue(0, $currency),
             taxClass: $taxClass,
-            pickup: $collect,
+            pickupLocation: $collect ? Location::factory()->create(['accepts_pickup' => true]) : null,
         );
 
         ShippingManifest::addOption($option);
@@ -170,7 +171,7 @@ class CheckoutCart
             identifier: $option->identifier,
             price: new PriceValue($option->price->value, $currency),
             taxClass: $option->taxClass,
-            pickup: $option->pickup,
+            pickupLocation: $option->pickupLocation,
         ));
 
         ShippingManifest::clearOptions();

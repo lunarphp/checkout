@@ -9,6 +9,7 @@ use Lunar\Core\DataTypes\ShippingOption;
 use Lunar\Core\Facades\ShippingManifest;
 use Lunar\Core\Models\Cart;
 use Lunar\Core\Models\Currency;
+use Lunar\Core\Models\Location;
 use Lunar\Core\Models\TaxClass;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
@@ -32,7 +33,7 @@ function fulfilmentCart(): Cart
         identifier: 'collection',
         price: new PriceValue(0, Currency::query()->firstWhere('default', true)),
         taxClass: TaxClass::query()->firstWhere('default', true),
-        pickup: true,
+        pickupLocation: Location::factory()->create(['accepts_pickup' => true]),
     ));
 
     return $cart->refresh();

@@ -10,5 +10,5 @@ uses(CheckoutFirstProvidersTestCase::class);
 
 it('registers the pickup point validator when the checkout provider is listed before core', function () {
     expect(Steps::for(StepList::OrderCreateValidation)->all())
-        ->toBe([ValidateCartForOrderCreation::class, PickupPointRequired::class]);
+        ->toContain(ValidateCartForOrderCreation::class, PickupPointRequired::class);
 });

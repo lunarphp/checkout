@@ -21,7 +21,7 @@ namespace Lunar\Checkout\PaymentMethods;
  *
  *         public function isAvailable(Cart $cart): bool
  *         {
- *             return (bool) $cart->getShippingOption()?->pickup;
+ *             return (bool) $cart->getShippingOption()?->isPickup();
  *         }
  *     }
  */

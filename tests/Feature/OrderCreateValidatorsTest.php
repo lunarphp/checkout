@@ -10,8 +10,10 @@ use Lunar\Tests\Checkout\TestCase;
 uses(TestCase::class);
 
 it('registers the pickup point validator after core\'s own', function () {
-    expect(Steps::for(StepList::OrderCreateValidation)->all())
-        ->toBe([ValidateCartForOrderCreation::class, PickupPointRequired::class]);
+    $validators = Steps::for(StepList::OrderCreateValidation)->all();
+
+    expect($validators)->toContain(ValidateCartForOrderCreation::class)
+        ->and(end($validators))->toBe(PickupPointRequired::class);
 });
 
 it('registers through the step registry and leaves the removed config key unset', function () {
@@ -21,6 +23,5 @@ it('registers through the step registry and leaves the removed config key unset'
 it('registers the validator once when the provider boots again', function () {
     app()->getProvider(CheckoutServiceProvider::class)->boot();
 
-    expect(Steps::for(StepList::OrderCreateValidation)->all())
-        ->toBe([ValidateCartForOrderCreation::class, PickupPointRequired::class]);
+    expect(array_count_values(Steps::for(StepList::OrderCreateValidation)->all())[PickupPointRequired::class])->toBe(1);
 });

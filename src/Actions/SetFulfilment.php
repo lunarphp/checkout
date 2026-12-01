@@ -75,7 +75,7 @@ class SetFulfilment implements SetsFulfilment
             return;
         }
 
-        $collect = $this->shippingManifest->getOptions($cart)->first(fn (ShippingOption $option): bool => $option->pickup);
+        $collect = $this->shippingManifest->getOptions($cart)->first(fn (ShippingOption $option): bool => $option->isPickup());
 
         if ($collect === null || $cart->shippingAddress->shipping_option === $collect->getIdentifier()) {
             return;
@@ -96,7 +96,7 @@ class SetFulfilment implements SetsFulfilment
             return;
         }
 
-        $courier = $this->shippingManifest->getOptions($cart)->first(fn (ShippingOption $option): bool => ! $option->pickup);
+        $courier = $this->shippingManifest->getOptions($cart)->first(fn (ShippingOption $option): bool => ! $option->isPickup());
 
         if ($courier !== null) {
             $cart->setShippingOption($courier);

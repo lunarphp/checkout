@@ -21,7 +21,7 @@ it('stamps the chosen point onto the collect option and not onto couriers', func
     $cart = app(SetsFulfilment::class)->execute($cart, 'collect');
 
     $options = ShippingManifest::getOptions($cart);
-    $collect = $options->firstWhere('pickup', true);
+    $collect = $options->first(fn ($option) => $option->isPickup());
 
     expect($collect->meta['pickup_point'])->toBe([
         'handle' => 'dartford',
@@ -31,13 +31,13 @@ it('stamps the chosen point onto the collect option and not onto couriers', func
         'location' => null,
     ]);
 
-    $options->where('pickup', false)->each(fn ($option) => expect($option->meta['pickup_point'] ?? null)->toBeNull());
+    $options->reject(fn ($option) => $option->isPickup())->each(fn ($option) => expect($option->meta['pickup_point'] ?? null)->toBeNull());
 });
 
 it('leaves option meta alone when no point is chosen', function () {
     $cart = CheckoutCart::orderable(collect: true);
 
-    $collect = ShippingManifest::getOptions($cart)->firstWhere('pickup', true);
+    $collect = ShippingManifest::getOptions($cart)->first(fn ($option) => $option->isPickup());
 
     expect($collect->meta['pickup_point'] ?? null)->toBeNull();
 });
@@ -55,7 +55,7 @@ it('lands on the placed order shipping line and in the order meta', function () 
     $order = Order::query()->firstOrFail();
     $line = $order->shippingLines()->firstOrFail();
 
-    expect($line->meta['pickup'])->toBeTrue()
+    expect($order->isPickup())->toBeTrue()
         ->and($line->meta['pickup_point']['handle'])->toBe('dartford')
         ->and($order->meta['pickup_point']['handle'])->toBe('dartford')
         ->and($order->meta['fulfilment'])->toBe('collect');
