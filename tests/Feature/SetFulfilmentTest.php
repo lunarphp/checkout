@@ -3,134 +3,137 @@
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Lunar\Checkout\Contracts\Actions\SetsFulfilment;
-use Lunar\Checkout\DataTypes\PickupPoint;
-use Lunar\Core\DataObjects\PriceValue;
-use Lunar\Core\DataTypes\ShippingOption;
-use Lunar\Core\Facades\ShippingManifest;
-use Lunar\Core\Models\Cart;
-use Lunar\Core\Models\Currency;
 use Lunar\Core\Models\Location;
-use Lunar\Core\Models\TaxClass;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
-use Lunar\Tests\Checkout\Utils\PickupPointsStub;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-afterEach(fn () => PickupPointsStub::unbind());
-
-/**
- * A deliverable cart that also has a collect option on the manifest, with
- * `standard` stored, so a test can move between modes.
- */
-function fulfilmentCart(): Cart
-{
-    $cart = CheckoutCart::orderable();
-
-    ShippingManifest::addOption(new ShippingOption(
-        name: 'Click & collect',
-        description: 'Collect from a branch',
-        identifier: 'collection',
-        price: new PriceValue(0, Currency::query()->firstWhere('default', true)),
-        taxClass: TaxClass::query()->firstWhere('default', true),
-        pickupLocation: Location::factory()->create(['accepts_pickup' => true]),
-    ));
-
-    return $cart->refresh();
-}
-
-it('records collect mode without an option when the cart has no shipping address', function () {
-    $cart = fulfilmentCart();
+it('records pickup without an option when the cart has no shipping address', function () {
+    $cart = CheckoutCart::deliverableWithPickup();
     $cart->addresses()->where('type', 'shipping')->delete();
     $cart = $cart->refresh();
 
-    $cart = app(SetsFulfilment::class)->execute($cart, 'collect');
+    $cart = app(SetsFulfilment::class)->execute($cart, 'pickup');
 
-    expect($cart->meta['fulfilment'])->toBe('collect')
+    expect($cart->fulfilment_method)->toBe('pickup')
         ->and($cart->shippingAddress)->toBeNull();
 });
 
-it('stores the collect option when a shipping address exists', function () {
-    $cart = app(SetsFulfilment::class)->execute(fulfilmentCart(), 'collect');
+it('stores the pickup option when a shipping address exists', function () {
+    $cart = app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'pickup');
 
     expect($cart->shippingAddress->shipping_option)->toBe('collection');
 });
 
-it('auto-selects a single offered point', function () {
-    PickupPointsStub::bind([new PickupPoint('dartford', 'Dartford', ['DA2 6EP'])]);
+it('chooses the only pickup location', function () {
+    $dartford = CheckoutCart::pickupLocation('Dartford');
 
-    $cart = app(SetsFulfilment::class)->execute(fulfilmentCart(), 'collect');
+    $cart = app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'pickup');
 
-    expect($cart->meta['pickup_point']['handle'])->toBe('dartford');
+    expect($cart->pickup_location_id)->toBe($dartford->id);
 });
 
-it('leaves several offered points unchosen until one is named', function () {
-    PickupPointsStub::bind([new PickupPoint('london', 'London'), new PickupPoint('dartford', 'Dartford')]);
+it('leaves several pickup locations unchosen until one is named', function () {
+    CheckoutCart::pickupLocation('London');
+    $dartford = CheckoutCart::pickupLocation('Dartford');
 
-    $cart = app(SetsFulfilment::class)->execute(fulfilmentCart(), 'collect');
-    expect($cart->meta['pickup_point'] ?? null)->toBeNull();
+    $cart = app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'pickup');
+    expect($cart->pickup_location_id)->toBeNull();
 
-    $cart = app(SetsFulfilment::class)->execute($cart, 'collect', 'dartford');
-    expect($cart->meta['pickup_point']['name'])->toBe('Dartford');
+    $cart = app(SetsFulfilment::class)->execute($cart, 'pickup', $dartford);
+    expect($cart->pickup_location_id)->toBe($dartford->id);
 });
 
-it('rejects a handle the provider does not offer', function () {
-    PickupPointsStub::bind([new PickupPoint('london', 'London')]);
+it('keeps the chosen location when pickup is set again without one', function () {
+    CheckoutCart::pickupLocation('London');
+    $dartford = CheckoutCart::pickupLocation('Dartford');
+    $cart = app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'pickup', $dartford);
 
-    app(SetsFulfilment::class)->execute(fulfilmentCart(), 'collect', 'mars');
+    $cart = app(SetsFulfilment::class)->execute($cart, 'pickup');
+
+    expect($cart->pickup_location_id)->toBe($dartford->id);
+});
+
+it('forgets a chosen location that stopped accepting pickup', function () {
+    CheckoutCart::pickupLocation('London');
+    CheckoutCart::pickupLocation('Maidstone');
+    $dartford = CheckoutCart::pickupLocation('Dartford');
+    $cart = app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'pickup', $dartford);
+
+    $dartford->update(['accepts_pickup' => false]);
+    $cart = app(SetsFulfilment::class)->execute($cart->refresh(), 'pickup');
+
+    expect($cart->pickup_location_id)->toBeNull();
+});
+
+it('rejects a location that does not accept pickup', function () {
+    $warehouse = Location::factory()->create(['name' => 'Warehouse']);
+
+    app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'pickup', $warehouse);
 })->throws(ValidationException::class);
 
-it('rejects a mode that is neither delivery nor collect', function () {
-    app(SetsFulfilment::class)->execute(fulfilmentCart(), 'teleport');
+it('rejects a method that is neither shipping nor pickup', function () {
+    app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'teleport');
 })->throws(ValidationException::class);
 
-it('returns to delivery: forgets the point and hands the option to the first courier', function () {
-    PickupPointsStub::bind([new PickupPoint('dartford', 'Dartford')]);
-    $cart = app(SetsFulfilment::class)->execute(fulfilmentCart(), 'collect');
-    expect($cart->shippingAddress->shipping_option)->toBe('collection');
+it('returns to shipping: clears the location and hands the option to the first courier', function () {
+    $cart = app(SetsFulfilment::class)->execute(CheckoutCart::deliverableWithPickup(), 'pickup');
+    expect($cart->shippingAddress->shipping_option)->toBe('collection')
+        ->and($cart->pickup_location_id)->not->toBeNull();
 
-    $cart = app(SetsFulfilment::class)->execute($cart, 'delivery');
+    $cart = app(SetsFulfilment::class)->execute($cart, 'shipping');
 
-    expect($cart->meta['fulfilment'])->toBe('delivery')
-        ->and($cart->meta['pickup_point'] ?? null)->toBeNull()
+    expect($cart->fulfilment_method)->toBe('shipping')
+        ->and($cart->pickup_location_id)->toBeNull()
         ->and($cart->shippingAddress->shipping_option)->toBe('standard');
 });
 
-it('nulls the stored option when delivery is chosen and no courier option exists', function () {
-    $cart = CheckoutCart::orderable(collect: true);
-    $cart = app(SetsFulfilment::class)->execute($cart, 'collect');
+it('clears the stored option when shipping is chosen and no courier option exists', function () {
+    $cart = app(SetsFulfilment::class)->execute(CheckoutCart::orderable(pickup: true), 'pickup');
     expect($cart->shippingAddress->shipping_option)->toBe('collection');
 
-    $cart = app(SetsFulfilment::class)->execute($cart, 'delivery');
+    $cart = app(SetsFulfilment::class)->execute($cart, 'shipping');
 
     expect($cart->shippingAddress->shipping_option)->toBeNull();
 });
 
-it('merges into existing cart meta rather than replacing it', function () {
-    $cart = fulfilmentCart();
+it('clears the stored option when pickup is chosen and no pickup option exists', function () {
+    CheckoutCart::pickupLocation('Dartford');
+    $cart = CheckoutCart::orderable();
+    expect($cart->shippingAddress->shipping_option)->toBe('standard');
+
+    $cart = app(SetsFulfilment::class)->execute($cart, 'pickup');
+
+    expect($cart->fulfilment_method)->toBe('pickup')
+        ->and($cart->shippingAddress->shipping_option)->toBeNull();
+});
+
+it('keeps its state on the cart columns and leaves cart meta alone', function () {
+    $cart = CheckoutCart::deliverableWithPickup();
     $cart->meta = ['gift_note' => 'Happy birthday'];
     $cart->save();
 
-    $cart = app(SetsFulfilment::class)->execute($cart->refresh(), 'collect');
+    $cart = app(SetsFulfilment::class)->execute($cart->refresh(), 'pickup');
 
-    expect($cart->meta['gift_note'])->toBe('Happy birthday');
+    expect($cart->meta->getArrayCopy())->toBe(['gift_note' => 'Happy birthday']);
 });
 
-it('leaves the cart untouched when the named point is rejected', function () {
-    PickupPointsStub::bind([new PickupPoint('london', 'London')]);
-    $cart = fulfilmentCart();
-    $storedOption = $cart->shippingAddress->shipping_option;
+it('leaves the cart untouched when the named location is rejected', function () {
+    CheckoutCart::pickupLocation('London');
+    $warehouse = Location::factory()->create(['name' => 'Warehouse']);
+    $cart = CheckoutCart::deliverableWithPickup();
 
     try {
-        app(SetsFulfilment::class)->execute($cart, 'collect', 'mars');
-        $this->fail('The unknown handle should have been rejected.');
-    } catch (ValidationException) {
-        // Asserted below: nothing was written before the handle was checked.
+        app(SetsFulfilment::class)->execute($cart, 'pickup', $warehouse);
+        $this->fail('The location should have been rejected.');
+    } catch (ValidationException $e) {
+        expect($e->errors())->toHaveKey('pickup_location');
     }
 
     $cart = $cart->refresh();
 
-    expect($cart->meta['fulfilment'] ?? null)->toBeNull()
-        ->and($cart->meta['pickup_point'] ?? null)->toBeNull()
-        ->and($cart->shippingAddress->shipping_option)->toBe($storedOption);
+    expect($cart->fulfilment_method)->toBeNull()
+        ->and($cart->pickup_location_id)->toBeNull()
+        ->and($cart->shippingAddress->shipping_option)->toBe('standard');
 });

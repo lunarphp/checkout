@@ -2,102 +2,100 @@
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Validation\ValidationException;
 use Lunar\Checkout\Contracts\CheckoutDriver;
-use Lunar\Checkout\DataTypes\PickupPoint;
 use Lunar\Checkout\Events\FulfilmentSet;
-use Lunar\Checkout\Events\PickupPointSet;
-use Lunar\Core\DataObjects\PriceValue;
-use Lunar\Core\DataTypes\ShippingOption;
+use Lunar\Checkout\Events\PickupLocationSet;
 use Lunar\Core\Facades\CartSession;
-use Lunar\Core\Facades\ShippingManifest;
 use Lunar\Core\Models\Cart;
-use Lunar\Core\Models\Currency;
 use Lunar\Core\Models\Location;
-use Lunar\Core\Models\TaxClass;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
-use Lunar\Tests\Checkout\Utils\PickupPointsStub;
 use Spatie\LaravelBlink\BlinkFacade as Blink;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-afterEach(fn () => PickupPointsStub::unbind());
-
 function driverCart(): Cart
 {
-    $cart = CheckoutCart::orderable();
-
-    ShippingManifest::addOption(new ShippingOption(
-        name: 'Click & collect',
-        description: 'Collect from a branch',
-        identifier: 'collection',
-        price: new PriceValue(0, Currency::query()->firstWhere('default', true)),
-        taxClass: TaxClass::query()->firstWhere('default', true),
-        pickupLocation: Location::factory()->create(['accepts_pickup' => true]),
-    ));
+    $cart = CheckoutCart::deliverableWithPickup();
 
     CartSession::use($cart);
 
-    return $cart->refresh();
+    return $cart;
 }
 
-it('sets the mode and the point through the driver and fires events', function () {
-    Event::fake([FulfilmentSet::class, PickupPointSet::class]);
-    PickupPointsStub::bind([new PickupPoint('london', 'London', ['SE20 8RA']), new PickupPoint('dartford', 'Dartford')]);
+it('sets the method and the location through the driver and fires events', function () {
+    Event::fake([FulfilmentSet::class, PickupLocationSet::class]);
+    $dartford = CheckoutCart::pickupLocation('Dartford');
+    $london = CheckoutCart::pickupLocation('London', ['postcode' => 'SE20 8RA']);
 
     $cart = driverCart();
     $driver = app(CheckoutDriver::class);
     $session = $driver->resolveOrCreateSession($cart);
 
-    $driver->setFulfilment($session, 'collect');
-    expect($driver->getFulfilment($session))->toBe('collect')
+    $driver->setFulfilment($session, 'pickup');
+    expect($driver->getFulfilment($session))->toBe('pickup')
         ->and($driver->getSelectedShippingOption($session))->toBe('collection')
-        ->and($driver->getSelectedPickupPoint($session))->toBeNull()
-        ->and($driver->getPickupPoints($session))->toBe([
-            ['id' => 'london', 'name' => 'London', 'lines' => ['SE20 8RA'], 'location' => null],
-            ['id' => 'dartford', 'name' => 'Dartford', 'lines' => [], 'location' => null],
+        ->and($driver->getSelectedPickupLocation($session))->toBeNull()
+        ->and($driver->getPickupLocations($session))->toBe([
+            ['id' => $dartford->public_id, 'name' => 'Dartford', 'lines' => [], 'location' => null],
+            ['id' => $london->public_id, 'name' => 'London', 'lines' => ['SE20 8RA'], 'location' => null],
         ]);
 
-    $driver->setPickupPoint($session, 'dartford');
-    expect($driver->getSelectedPickupPoint($session))->toBe('dartford');
+    $driver->setPickupLocation($session, $dartford->public_id);
+    expect($driver->getSelectedPickupLocation($session))->toBe($dartford->public_id);
 
-    Event::assertDispatched(FulfilmentSet::class, fn (FulfilmentSet $e): bool => $e->mode === 'collect');
-    Event::assertDispatched(PickupPointSet::class, fn (PickupPointSet $e): bool => $e->handle === 'dartford');
+    Event::assertDispatched(FulfilmentSet::class, fn (FulfilmentSet $e): bool => $e->method === 'pickup');
+    Event::assertDispatched(PickupLocationSet::class, fn (PickupLocationSet $e): bool => $e->locationId === $dartford->public_id);
 });
 
-it('flips the mode when a courier option is stored directly while collecting', function () {
-    PickupPointsStub::bind([new PickupPoint('dartford', 'Dartford')]);
+it('rejects a location id that is unknown or does not accept pickup', function (Closure $locationId) {
+    CheckoutCart::pickupLocation('London');
     $cart = driverCart();
     $driver = app(CheckoutDriver::class);
     $session = $driver->resolveOrCreateSession($cart);
 
-    $driver->setFulfilment($session, 'collect');
-    expect($driver->getSelectedPickupPoint($session))->toBe('dartford');
+    expect(fn () => $driver->setPickupLocation($session, $locationId()))
+        ->toThrow(ValidationException::class)
+        ->and($cart->refresh()->fulfilment_method)->toBeNull();
+})->with([
+    'unknown' => [fn () => 'mars'],
+    'not a pickup location' => [fn () => Location::factory()->create(['name' => 'Warehouse'])->public_id],
+]);
+
+it('returns to shipping when a courier option is stored directly while collecting', function () {
+    $cart = driverCart();
+    $driver = app(CheckoutDriver::class);
+    $session = $driver->resolveOrCreateSession($cart);
+
+    $driver->setFulfilment($session, 'pickup');
+    expect($driver->getSelectedPickupLocation($session))->not->toBeNull();
 
     $driver->setShippingOption($session, 'standard');
 
-    expect($driver->getFulfilment($session))->toBe('delivery')
-        ->and($driver->getSelectedPickupPoint($session))->toBeNull();
+    expect($driver->getFulfilment($session))->toBe('shipping')
+        ->and($driver->getSelectedPickupLocation($session))->toBeNull();
 });
 
-it('flips the mode to collect when the collect option is stored directly', function () {
+it('records pickup and the only location when the pickup option is stored directly', function () {
     $cart = driverCart();
     $driver = app(CheckoutDriver::class);
     $session = $driver->resolveOrCreateSession($cart);
 
     $driver->setShippingOption($session, 'collection');
 
-    expect($driver->getFulfilment($session))->toBe('collect');
+    expect($cart->refresh()->fulfilment_method)->toBe('pickup')
+        ->and($driver->getSelectedPickupLocation($session))->toBe(Location::defaultPickup()->public_id);
 });
 
-it('stores the collect option once the address arrives for a cart that chose collect first', function () {
+it('stores the pickup option once the address arrives for a cart that chose pickup first', function () {
     $cart = driverCart();
     $cart->addresses()->where('type', 'shipping')->delete();
     $cart = $cart->refresh();
     $driver = app(CheckoutDriver::class);
     $session = $driver->resolveOrCreateSession($cart);
 
-    $driver->setFulfilment($session, 'collect');
+    $driver->setFulfilment($session, 'pickup');
     expect($driver->getSelectedShippingOption($session))->toBeNull();
 
     $driver->storeShippingAddress($session, [
@@ -106,19 +104,17 @@ it('stores the collect option once the address arrives for a cart that chose col
     ]);
 
     expect($driver->getSelectedShippingOption($session))->toBe('collection')
-        ->and($driver->getFulfilment($session))->toBe('collect');
+        ->and($driver->getFulfilment($session))->toBe('pickup');
 });
 
-it('mirrors a billing address onto the shipping row in collect mode and stores the option', function () {
-    PickupPointsStub::bind([new PickupPoint('dartford', 'Dartford', ['DA2 6EP'])]);
-
+it('mirrors a billing address onto the shipping row for a collected cart and stores the option', function () {
     $cart = driverCart();
     $cart->addresses()->delete();
     $cart = $cart->refresh();
     $driver = app(CheckoutDriver::class);
     $session = $driver->resolveOrCreateSession($cart);
 
-    $driver->setFulfilment($session, 'collect');
+    $driver->setFulfilment($session, 'pickup');
     expect($driver->getSelectedShippingOption($session))->toBeNull();
 
     $driver->storeBillingAddress($session, [
@@ -131,12 +127,12 @@ it('mirrors a billing address onto the shipping row in collect mode and stores t
     expect($cart->shippingAddress)->not->toBeNull()
         ->and($cart->shippingAddress->line_one)->toBe('4 Wallet Road')
         ->and($driver->getSelectedShippingOption($session))->toBe('collection')
-        ->and($driver->getFulfilment($session))->toBe('collect')
-        ->and($driver->getSelectedPickupPoint($session))->toBe('dartford')
+        ->and($driver->getFulfilment($session))->toBe('pickup')
+        ->and($driver->getSelectedPickupLocation($session))->toBe(Location::defaultPickup()->public_id)
         ->and($cart->canCreateOrder())->toBeTrue();
 });
 
-it('leaves the shipping row alone when a billing address arrives in delivery mode', function () {
+it('leaves the shipping row alone when a billing address arrives for a delivered cart', function () {
     $cart = driverCart();
     $cart->addresses()->delete();
     $cart = $cart->refresh();
@@ -151,7 +147,7 @@ it('leaves the shipping row alone when a billing address arrives in delivery mod
     expect($cart->refresh()->shippingAddress)->toBeNull();
 });
 
-it('stores the collect option on a multi-line cart without lazy loading its purchasables', function () {
+it('stores the pickup option on a multi-line cart without lazy loading its purchasables', function () {
     $cart = driverCart();
     CheckoutCart::addLine($cart, 2500);
     $driver = app(CheckoutDriver::class);
@@ -160,19 +156,19 @@ it('stores the collect option on a multi-line cart without lazy loading its purc
 
     $driver->setShippingOption($session, 'collection');
 
-    expect($driver->getFulfilment($session))->toBe('collect')
+    expect($driver->getFulfilment($session))->toBe('pickup')
         ->and($driver->getSelectedShippingOption($session))->toBe('collection')
         ->and($driver->getLines($session))->toHaveCount(2);
 });
 
-it('stores the collect option when an address arrives in collect mode on a multi-line cart', function () {
+it('stores the pickup option when an address arrives for a collected multi-line cart', function () {
     $cart = driverCart();
     CheckoutCart::addLine($cart, 2500);
     $cart->addresses()->where('type', 'shipping')->delete();
     $driver = app(CheckoutDriver::class);
     $session = $driver->resolveOrCreateSession($cart->refresh());
 
-    $driver->setFulfilment($session, 'collect');
+    $driver->setFulfilment($session, 'pickup');
     Blink::flush();
 
     $driver->storeShippingAddress($session, [
@@ -181,5 +177,5 @@ it('stores the collect option when an address arrives in collect mode on a multi
     ]);
 
     expect($driver->getSelectedShippingOption($session))->toBe('collection')
-        ->and($driver->getFulfilment($session))->toBe('collect');
+        ->and($driver->getFulfilment($session))->toBe('pickup');
 });

@@ -64,7 +64,7 @@ const onApply = () => {
         <span>Discount</span><span class="v">−{{ fmt(breakdown.discGoods) }}</span>
       </div>
       <div class="os-line">
-        <span>{{ state.fulfilment === 'collect' ? 'Collection' : 'Shipping' }}</span>
+        <span>{{ state.fulfilment === 'pickup' ? 'Collection' : 'Shipping' }}</span>
         <span class="ship-v">
           <!-- Zero because no courier serves this address is not free delivery,
                and reading it as free hides a total that has quietly dropped. -->

@@ -3,9 +3,9 @@
 namespace Lunar\Checkout\DataTypes;
 
 /**
- * A WGS84 point (spec 0013 §A). Carried by a pickup point that knows where it
- * is and by the customer origin a host can supply, so the checkout can say
- * how far each branch is.
+ * A WGS84 point (spec 0015 §A). Carried by a pickup location that knows where
+ * it is and by the customer origin a host can supply, so the checkout can say
+ * how far each location is.
  */
 final readonly class Coordinates
 {

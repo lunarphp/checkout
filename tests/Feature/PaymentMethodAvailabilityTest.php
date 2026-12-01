@@ -121,7 +121,7 @@ it('offers a collect-only method once the basket is being collected', function (
     $registry = app(PaymentMethodRegistry::class);
     $registry->add(MinimalMethod::class)->add(CollectOnlyMethod::class);
 
-    $collection = CheckoutCart::orderable(collect: true);
+    $collection = CheckoutCart::orderable(pickup: true);
 
     expect(collect($registry->availableFor($collection))->map->handle()->all())
         ->toBe(['minimal', 'on-collection']);
@@ -167,7 +167,7 @@ it('refuses to create an intent for a method the cart cannot use', function () {
 it('places a collection order through the shipped offline method', function () {
     app(PaymentMethodRegistry::class)->add(CollectOnlyMethod::class);
 
-    $cart = CheckoutCart::orderable(collect: true);
+    $cart = CheckoutCart::orderable(pickup: true);
     $session = CheckoutCart::session($cart);
 
     $this->postJson(route('lunar.checkout.pay', $session->uuid), [

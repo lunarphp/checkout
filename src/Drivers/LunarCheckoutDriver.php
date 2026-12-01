@@ -11,7 +11,7 @@ use Lunar\Checkout\Contracts\Actions\SetsFulfilment;
 use Lunar\Checkout\Contracts\Actions\SyncsCheckoutSession;
 use Lunar\Checkout\DataObjects\CartSnapshot;
 use Lunar\Checkout\DataObjects\CheckoutAddress;
-use Lunar\Checkout\DataTypes\PickupPoint;
+use Lunar\Checkout\DataTypes\PickupLocation;
 use Lunar\Checkout\Events\BillingAddressStored;
 use Lunar\Checkout\Events\CheckoutCompletionFailed;
 use Lunar\Checkout\Events\CheckoutPaymentConfirmationFailed;
@@ -21,7 +21,7 @@ use Lunar\Checkout\Events\CouponRemoved;
 use Lunar\Checkout\Events\CustomerAssociated;
 use Lunar\Checkout\Events\FulfilmentSet;
 use Lunar\Checkout\Events\OrderPlacing;
-use Lunar\Checkout\Events\PickupPointSet;
+use Lunar\Checkout\Events\PickupLocationSet;
 use Lunar\Checkout\Events\ShippingAddressStored;
 use Lunar\Checkout\Events\ShippingOptionSet;
 use Lunar\Checkout\Exceptions\CheckoutSessionConflictException;
@@ -33,14 +33,17 @@ use Lunar\Checkout\States\CheckoutSession\Completed;
 use Lunar\Checkout\States\CheckoutSession\Open;
 use Lunar\Checkout\States\CheckoutSession\PaymentProcessing;
 use Lunar\Checkout\Support\PaymentIntentGateway;
-use Lunar\Checkout\Support\PickupPoints;
+use Lunar\Checkout\Support\PickupLocations;
 use Lunar\Core\Contracts\Purchasable;
 use Lunar\Core\Contracts\ShippingManifest;
+use Lunar\Core\Drivers\FulfilmentMethods\Pickup;
+use Lunar\Core\Drivers\FulfilmentMethods\Shipping;
 use Lunar\Core\Managers\DiscountManager;
 use Lunar\Core\Models\Cart;
 use Lunar\Core\Models\CartAddress;
 use Lunar\Core\Models\Channel;
 use Lunar\Core\Models\Country;
+use Lunar\Core\Models\Location;
 use Lunar\Core\Models\Order;
 use Lunar\Core\Models\ProductVariant;
 use Lunar\Core\PaymentTypes\AbstractPayment;
@@ -159,7 +162,7 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
             }
 
             if ($isSync) {
-                $this->assertPickupPointChosen($cart);
+                $this->assertPickupLocationChosen($cart);
                 $this->assertShippingOptionChosen($cart);
                 $this->assertContactKnown($session, $cart);
             }
@@ -345,7 +348,7 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
                 throw new PaymentConfirmationException('fingerprint_mismatch');
             }
 
-            $this->assertPickupPointChosen($cart);
+            $this->assertPickupLocationChosen($cart);
             $this->assertShippingOptionChosen($cart);
             $this->assertContactKnown($session, $cart);
 
@@ -461,10 +464,10 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
             }
         }
 
-        // A cart that chose collect before it had an address (spec 0013 §B)
-        // gets its collect option stored now that the row exists.
-        if (PickupPoints::fulfilment($cart) === PickupPoints::COLLECT && ! PickupPoints::storedOptionCollects($cart)) {
-            $cart = $this->setFulfilment->execute($cart->refresh(), PickupPoints::COLLECT);
+        // A cart that chose pickup before it had an address (spec 0015 §C)
+        // gets its pickup option stored now that the row exists.
+        if (PickupLocations::method($cart) === Pickup::KEY && ! PickupLocations::storedOptionIsPickup($cart)) {
+            $cart = $this->setFulfilment->execute($cart->refresh(), Pickup::KEY);
         }
 
         $snapshot = $this->resync($session, $cart);
@@ -480,16 +483,16 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
 
         $cart->setBillingAddress($this->withContactEmail($session, $cart->billingAddress, $data));
 
-        // Spec 0013 §F: a wallet sheet started in collect mode asks for no
-        // shipping address, so this billing address is the only one the cart
-        // gets. Lunar keeps the chosen option on the shipping row, so mirror
-        // the address there when no row exists and store the collect option
-        // the row now allows. Without it a guest's express collect order has
-        // no address and no collect option, and the hold is refused. The
-        // address is the customer's own either way.
-        if ($cart->shippingAddress === null && PickupPoints::fulfilment($cart) === PickupPoints::COLLECT) {
+        // Spec 0015 §F: a wallet sheet started on a collected cart asks for
+        // no shipping address, so this billing address is the only one the
+        // cart gets. Lunar keeps the chosen option on the shipping row, so
+        // mirror the address there when no row exists and store the pickup
+        // option the row now allows. Without it a guest's express pickup
+        // order has no address and no pickup option, and the hold is refused.
+        // The address is the customer's own either way.
+        if ($cart->shippingAddress === null && PickupLocations::method($cart) === Pickup::KEY) {
             $cart->setShippingAddress($this->withContactEmail($session, null, $data));
-            $cart = $this->setFulfilment->execute($cart->refresh(), PickupPoints::COLLECT);
+            $cart = $this->setFulfilment->execute($cart->refresh(), Pickup::KEY);
         }
 
         $snapshot = $this->resync($session, $cart);
@@ -513,13 +516,14 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
 
         $cart->setShippingOption($option);
 
-        // Mode and option never disagree (spec 0013 §B): a courier chosen
-        // while collecting drops the point; the collect option chosen while
-        // delivering records collect and applies a single offered point.
-        $mode = $option->isPickup() ? PickupPoints::COLLECT : PickupPoints::DELIVERY;
+        // Method and option never disagree (spec 0015 §C): a courier option
+        // chosen while collecting clears the pickup location; a pickup option
+        // chosen while delivering records pickup and applies the only
+        // location when there is just one.
+        $method = $option->isPickup() ? Pickup::KEY : Shipping::KEY;
 
-        if (PickupPoints::fulfilment($cart) !== $mode || $option->isPickup()) {
-            $cart = $this->setFulfilment->execute($cart->refresh(), $mode);
+        if ($cart->fulfilment_method !== $method) {
+            $cart = $this->setFulfilment->execute($cart->refresh(), $method);
         }
 
         $snapshot = $this->resync($session, $cart);
@@ -529,28 +533,36 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
         return $snapshot;
     }
 
-    public function setFulfilment(CheckoutSession $session, string $mode): CartSnapshot
+    public function setFulfilment(CheckoutSession $session, string $method): CartSnapshot
     {
         $cart = $this->operableCart($session);
 
-        $cart = $this->setFulfilment->execute($cart, $mode);
+        $cart = $this->setFulfilment->execute($cart, $method);
 
         $snapshot = $this->resync($session, $cart);
 
-        $this->events->dispatch(new FulfilmentSet($session, $mode));
+        $this->events->dispatch(new FulfilmentSet($session, $method));
 
         return $snapshot;
     }
 
-    public function setPickupPoint(CheckoutSession $session, string $handle): CartSnapshot
+    public function setPickupLocation(CheckoutSession $session, string $locationId): CartSnapshot
     {
         $cart = $this->operableCart($session);
 
-        $cart = $this->setFulfilment->execute($cart, PickupPoints::COLLECT, $handle);
+        $location = PickupLocations::find($locationId);
+
+        if ($location === null) {
+            throw ValidationException::withMessages([
+                'pickup_location' => 'The selected pickup location is not available.',
+            ]);
+        }
+
+        $cart = $this->setFulfilment->execute($cart, Pickup::KEY, $location);
 
         $snapshot = $this->resync($session, $cart);
 
-        $this->events->dispatch(new PickupPointSet($session, $handle));
+        $this->events->dispatch(new PickupLocationSet($session, $locationId));
 
         return $snapshot;
     }
@@ -636,7 +648,7 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
                 'name' => $option->name,
                 'description' => $option->description,
                 'price' => $option->getPrice()->value,
-                'collect' => $option->isPickup(),
+                'pickup' => $option->isPickup(),
             ])
             ->values()
             ->all();
@@ -649,25 +661,19 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
 
     public function getFulfilment(CheckoutSession $session): string
     {
-        return PickupPoints::fulfilment($this->resolveCart($session));
+        return PickupLocations::method($this->resolveCart($session));
     }
 
-    public function getPickupPoints(CheckoutSession $session): array
+    public function getPickupLocations(CheckoutSession $session): array
     {
-        return PickupPoints::offered($this->resolveCart($session))
-            ->map(fn (PickupPoint $point): array => [
-                'id' => $point->handle,
-                'name' => $point->name,
-                'lines' => $point->lines,
-                'location' => $point->location?->toArray(),
-            ])
-            ->values()
+        return PickupLocations::offered()
+            ->map(fn (Location $location): array => PickupLocation::fromModel($location)->toArray())
             ->all();
     }
 
-    public function getSelectedPickupPoint(CheckoutSession $session): ?string
+    public function getSelectedPickupLocation(CheckoutSession $session): ?string
     {
-        return PickupPoints::chosenHandle($this->resolveCart($session));
+        return PickupLocations::chosen($this->resolveCart($session))?->public_id;
     }
 
     public function getLines(CheckoutSession $session): array
@@ -806,8 +812,8 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
             'shipping_address' => $this->addressIdentity($cart->shippingAddress),
             'billing_address' => $this->addressIdentity($cart->billingAddress),
             'shipping_option' => $cart->shippingAddress?->shipping_option,
-            'fulfilment' => PickupPoints::fulfilment($cart),
-            'pickup_point' => PickupPoints::chosenHandle($cart),
+            'fulfilment' => PickupLocations::method($cart),
+            'pickup_location' => PickupLocations::chosen($cart)?->public_id,
             'coupon' => $cart->coupon_code,
             'amount_total' => $cart->total?->value ?? 0,
             'currency' => $cart->currency->code,
@@ -857,13 +863,13 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
     }
 
     /**
-     * A collect cart with points on offer and none chosen gets its own
-     * reason ahead of the generic cart_not_orderable (spec 0013 §D).
+     * A collected cart with several pickup locations and none chosen gets its
+     * own reason ahead of the generic cart_not_orderable (spec 0015 §D).
      */
-    private function assertPickupPointChosen(Cart $cart): void
+    private function assertPickupLocationChosen(Cart $cart): void
     {
-        if (PickupPoints::missing($cart)) {
-            throw new PaymentConfirmationException('pickup_point_required');
+        if (PickupLocations::missing($cart)) {
+            throw new PaymentConfirmationException('pickup_location_required');
         }
     }
 
@@ -877,7 +883,7 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
      */
     private function assertShippingOptionChosen(Cart $cart): void
     {
-        if (PickupPoints::fulfilment($cart) === PickupPoints::COLLECT) {
+        if (PickupLocations::method($cart) === Pickup::KEY) {
             return;
         }
 

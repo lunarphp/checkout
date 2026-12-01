@@ -6,22 +6,22 @@ import { useCheckout } from '../composables/useCheckout.js'
 
 const { state, storeShippingAddress } = useCheckout()
 
-// 'delivery' (default) or 'collect'. Collect keeps the same form and saved
+// 'shipping' (default) or 'pickup'. Pickup keeps the same form and saved
 // address picker: Lunar stores the shipping option on the shipping address
 // row, and the payment step defaults billing to it, so the customer's own
-// address is still captured (spec 0013 §F.1).
+// address is still captured (spec 0015 §F.1).
 const props = defineProps({
-  variant: { type: String, default: 'delivery' },
+  variant: { type: String, default: 'shipping' },
 })
 
-const collecting = computed(() => props.variant === 'collect')
+const collecting = computed(() => props.variant === 'pickup')
 const heading = computed(() => (collecting.value ? 'Your details' : 'Delivery details'))
 // The address book copy says "deliver" only when something is delivered.
 const bookCaption = computed(() => (collecting.value ? 'Use a saved address' : 'Deliver to a saved address'))
 const chosenPrefix = computed(() => (collecting.value ? '' : 'Delivering to '))
 const choosePrompt = computed(() => (collecting.value ? 'Choose your address' : 'Choose a delivery address'))
 const subcopy = computed(() =>
-  props.variant === 'collect' ? "We'll use this as your billing address." : '',
+  collecting.value ? "We'll use this as your billing address." : '',
 )
 
 // Hydrate from the cart's stored address so a returning session round-trips.

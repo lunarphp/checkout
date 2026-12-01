@@ -12,8 +12,8 @@ const { state, setFulfilment } = useCheckout()
       type="button"
       class="seg-btn"
       role="radio"
-      :aria-checked="state.fulfilment === 'delivery'"
-      @click="setFulfilment('delivery')"
+      :aria-checked="state.fulfilment === 'shipping'"
+      @click="setFulfilment('shipping')"
     >
       <span class="ico"><Icon name="truck" :size="17" /></span> Deliver
     </button>
@@ -21,8 +21,8 @@ const { state, setFulfilment } = useCheckout()
       type="button"
       class="seg-btn"
       role="radio"
-      :aria-checked="state.fulfilment === 'collect'"
-      @click="setFulfilment('collect')"
+      :aria-checked="state.fulfilment === 'pickup'"
+      @click="setFulfilment('pickup')"
     >
       <span class="ico"><Icon name="store" :size="17" /></span> Click &amp; collect
     </button>

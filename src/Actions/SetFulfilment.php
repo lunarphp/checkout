@@ -2,117 +2,100 @@
 
 namespace Lunar\Checkout\Actions;
 
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Validation\ValidationException;
 use Lunar\Checkout\Contracts\Actions\SetsFulfilment;
-use Lunar\Checkout\DataTypes\PickupPoint;
-use Lunar\Checkout\Support\PickupPoints;
+use Lunar\Checkout\Support\PickupLocations;
 use Lunar\Core\Contracts\ShippingManifest;
 use Lunar\Core\DataTypes\ShippingOption;
+use Lunar\Core\Drivers\FulfilmentMethods\Pickup;
+use Lunar\Core\Drivers\FulfilmentMethods\Shipping;
 use Lunar\Core\Models\Cart;
+use Lunar\Core\Models\Location;
 
 class SetFulfilment implements SetsFulfilment
 {
-    public function __construct(private ShippingManifest $shippingManifest) {}
+    public function __construct(
+        private ShippingManifest $shippingManifest,
+        private ConnectionInterface $db,
+    ) {}
 
-    public function execute(Cart $cart, string $mode, ?string $pickupPoint = null): Cart
+    public function execute(Cart $cart, string $method, ?Location $pickupLocation = null): Cart
     {
-        if (! in_array($mode, [PickupPoints::DELIVERY, PickupPoints::COLLECT], true)) {
+        if (! in_array($method, [Shipping::KEY, Pickup::KEY], true)) {
             throw ValidationException::withMessages([
-                'fulfilment' => 'The fulfilment mode must be delivery or collect.',
+                'fulfilment' => 'The fulfilment method must be shipping or pickup.',
             ]);
         }
 
-        $cart = $cart->loadMissing('lines.purchasable')->calculate();
-        $meta = $cart->meta?->getArrayCopy() ?? [];
-        $meta[PickupPoints::MODE_KEY] = $mode;
-
-        if ($mode === PickupPoints::DELIVERY) {
-            unset($meta[PickupPoints::POINT_KEY]);
-            $this->writeMeta($cart, $meta);
-            $this->leaveCollectOption($cart);
-
-            return $cart->refresh()->calculate(force: true);
-        }
-
-        // Resolve the point BEFORE anything is written: the basket page posts
-        // the mode and the handle in one call, so a stale or tampered handle
-        // has to leave the cart exactly as it was rather than flip it to
-        // collect and then 422.
-        $offered = PickupPoints::offered($cart);
-        $handle = $pickupPoint
-            ?? ($offered->count() === 1 ? $offered->first()->handle : ($meta[PickupPoints::POINT_KEY]['handle'] ?? null));
-        $point = $handle === null
-            ? null
-            : $offered->first(fn (PickupPoint $candidate): bool => $candidate->handle === $handle);
-
-        if ($handle !== null && $point === null && $pickupPoint !== null) {
+        // Checked before anything is written: the basket page posts the
+        // method and the location in one call, so a stale or tampered
+        // location has to leave the cart exactly as it was.
+        if ($pickupLocation !== null && ! $pickupLocation->accepts_pickup) {
             throw ValidationException::withMessages([
-                'pickup_point' => 'The selected pickup point is not available.',
+                'pickup_location' => 'The selected pickup location is not available.',
             ]);
         }
 
-        if ($point !== null) {
-            $meta[PickupPoints::POINT_KEY] = $point->toArray();
-        } elseif ($handle !== null) {
-            // A stored point the provider no longer offers is forgotten.
-            unset($meta[PickupPoints::POINT_KEY]);
-        }
+        $pickup = $method === Pickup::KEY;
 
-        $this->writeMeta($cart, $meta);
-        $this->storeCollectOption($cart);
+        $location = $pickup
+            ? ($pickupLocation ?? $this->onlyPickupLocation() ?? PickupLocations::chosen($cart))
+            : null;
+
+        $this->db->transaction(function () use ($cart, $method, $location): void {
+            $cart->setFulfilmentMethod($method, refresh: false);
+            $cart->setPickupLocation($location, refresh: false);
+        });
+
+        $cart = $cart->refresh()->loadMissing('lines.purchasable')->calculate();
+
+        $this->alignShippingOption($cart, $pickup);
 
         return $cart->refresh()->calculate(force: true);
     }
 
     /**
-     * Lunar keeps the chosen option on the shipping address row, so the
-     * collect option can only be stored once that row exists. Until then the
-     * mode alone is recorded; `storeShippingAddress` re-runs this action.
+     * With a single location to collect from there is nothing to choose.
      */
-    private function storeCollectOption(Cart $cart): void
+    private function onlyPickupLocation(): ?Location
+    {
+        $offered = PickupLocations::offered();
+
+        return $offered->count() === 1 ? $offered->first() : null;
+    }
+
+    /**
+     * Core needs the stored shipping option to agree with the method: a
+     * pickup option for a collected cart, a courier option otherwise. Lunar
+     * keeps the option on the shipping address row, so it can only be aligned
+     * once that row exists; `storeShippingAddress` re-runs this action. With
+     * no option that fits, the stored one is cleared so the order cannot be
+     * created on the wrong one.
+     */
+    private function alignShippingOption(Cart $cart, bool $pickup): void
     {
         if ($cart->shippingAddress === null) {
             return;
         }
 
-        $collect = $this->shippingManifest->getOptions($cart)->first(fn (ShippingOption $option): bool => $option->isPickup());
+        $options = $this->shippingManifest->getOptions($cart);
+        $stored = $options->first(
+            fn (ShippingOption $option): bool => $option->getIdentifier() === $cart->shippingAddress->shipping_option
+        );
 
-        if ($collect === null || $cart->shippingAddress->shipping_option === $collect->getIdentifier()) {
+        if ($stored !== null && $stored->isPickup() === $pickup) {
             return;
         }
 
-        $cart->setShippingOption($collect);
-    }
+        $option = $options->first(fn (ShippingOption $option): bool => $option->isPickup() === $pickup);
 
-    /**
-     * Never leave a collect option under a delivery mode. Hand the choice to
-     * the first courier option in manifest order (what the client used to do
-     * itself); with none available, null the stored option so the order
-     * cannot be created until the customer chooses again.
-     */
-    private function leaveCollectOption(Cart $cart): void
-    {
-        if ($cart->shippingAddress === null || ! PickupPoints::storedOptionCollects($cart)) {
-            return;
-        }
-
-        $courier = $this->shippingManifest->getOptions($cart)->first(fn (ShippingOption $option): bool => ! $option->isPickup());
-
-        if ($courier !== null) {
-            $cart->setShippingOption($courier);
+        if ($option !== null) {
+            $cart->setShippingOption($option);
 
             return;
         }
 
         $cart->shippingAddress->update(['shipping_option' => null]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $meta
-     */
-    private function writeMeta(Cart $cart, array $meta): void
-    {
-        $cart->meta = $meta;
-        $cart->save();
     }
 }

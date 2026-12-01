@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /*
 |--------------------------------------------------------------------------
-| Express confirm row keys (spec 0013 §F)
+| Express confirm row keys (spec 0015 §F)
 |--------------------------------------------------------------------------
 |
 | The squeeze page's inline editors are keyed by a single string: `editing(k)`

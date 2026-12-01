@@ -14,7 +14,7 @@ import PayErrorToast from './PayErrorToast.vue'
 import SuccessOverlay from './SuccessOverlay.vue'
 import PolicyLink from './PolicyLink.vue'
 import LegalFooter from './LegalFooter.vue'
-import { COLLECT_UNAVAILABLE, createCheckout } from '../composables/useCheckout.js'
+import { PICKUP_UNAVAILABLE, createCheckout } from '../composables/useCheckout.js'
 import { useCheckoutTheme } from '../composables/useCheckoutTheme.js'
 import { resolveElement } from '../composables/elements.js'
 
@@ -28,7 +28,7 @@ const props = defineProps({
 })
 
 const store = createCheckout(props.checkout)
-const { state, totalLabel, pay, elementsIn, collectUnavailable, deliveryUnavailable, deliveryUnavailableMessage, paymentBlocker, paysAtCheckout, payLabel } = store
+const { state, totalLabel, pay, elementsIn, pickupUnavailable, deliveryUnavailable, deliveryUnavailableMessage, paymentBlocker, paysAtCheckout, payLabel } = store
 
 // Partial reloads replace the `checkout` prop wholesale (only: ['checkout']);
 // pull the server-owned pieces back into the store.
@@ -103,7 +103,7 @@ const mSummaryOpen = ref(false)
             />
             <ContactSection v-if="!contactElements.length" />
 
-            <template v-if="state.fulfilment === 'delivery'">
+            <template v-if="state.fulfilment === 'shipping'">
               <DeliverySection />
               <ShippingMethods />
             </template>
@@ -127,16 +127,16 @@ const mSummaryOpen = ref(false)
             <PaymentSection :step="FIRST_MAIN_STEP + mainElements.length" />
 
             <div class="cta-wrap desktop-cta">
-              <button type="submit" class="btn btn-primary btn-block" :disabled="state.processing || collectUnavailable || deliveryUnavailable || paymentBlocker !== null || !state.paymentMethods.length">
+              <button type="submit" class="btn btn-primary btn-block" :disabled="state.processing || pickupUnavailable || deliveryUnavailable || paymentBlocker !== null || !state.paymentMethods.length">
                 <span v-if="state.processing" class="spinner"></span>
                 <template v-else>
                   <span class="ico"><Icon name="lock" :size="16" /></span>
                   <span class="cta-label">{{ payLabel }}</span>
                 </template>
               </button>
-              <p v-if="collectUnavailable" class="cta-hint" role="alert">
+              <p v-if="pickupUnavailable" class="cta-hint" role="alert">
                 <span class="ico"><Icon name="alert-circle" :size="15" /></span>
-                {{ COLLECT_UNAVAILABLE }}
+                {{ PICKUP_UNAVAILABLE }}
               </p>
               <p v-else-if="deliveryUnavailable" class="cta-hint" role="alert">
                 <span class="ico"><Icon name="alert-circle" :size="15" /></span>
@@ -146,7 +146,7 @@ const mSummaryOpen = ref(false)
                 <span class="ico"><Icon name="alert-circle" :size="15" /></span>
                 {{ paymentBlocker }}
               </p>
-              <p v-else-if="!state.addressValid && state.fulfilment === 'delivery'" class="cta-hint">
+              <p v-else-if="!state.addressValid && state.fulfilment === 'shipping'" class="cta-hint">
                 <span class="ico"><Icon name="arrow-up" :size="15" /></span>
                 <template v-if="paysAtCheckout">Complete the steps above to pay. You won't be charged until you confirm.</template>
                 <template v-else>Complete the steps above to place your order.</template>
@@ -179,7 +179,7 @@ const mSummaryOpen = ref(false)
     <!-- Mobile · sticky pay bar -->
     <div class="m-pay-bar">
       <PayErrorToast :message="state.payError" @dismiss="state.payError = ''" />
-      <button type="button" class="btn btn-primary btn-block" :disabled="state.processing || collectUnavailable || deliveryUnavailable || paymentBlocker !== null || !state.paymentMethods.length" @click="pay">
+      <button type="button" class="btn btn-primary btn-block" :disabled="state.processing || pickupUnavailable || deliveryUnavailable || paymentBlocker !== null || !state.paymentMethods.length" @click="pay">
         <span v-if="state.processing" class="spinner"></span>
         <template v-else>
           <span class="ico"><Icon name="lock" :size="16" /></span>

@@ -2,6 +2,7 @@
 
 namespace Lunar\Tests\Checkout\Utils;
 
+use Illuminate\Support\Str;
 use Lunar\Checkout\Contracts\CheckoutDriver;
 use Lunar\Checkout\Models\CheckoutSession;
 use Lunar\Core\Contracts\StorefrontSession;
@@ -29,7 +30,7 @@ use Lunar\Core\Models\TaxZone;
  */
 class CheckoutCart
 {
-    public static function orderable(int $unitPrice = 1000, bool $collect = false): Cart
+    public static function orderable(int $unitPrice = 1000, bool $pickup = false): Cart
     {
         Language::query()->where('code', 'en')->exists()
             || Language::factory()->create(['code' => 'en', 'default' => true]);
@@ -90,19 +91,62 @@ class CheckoutCart
 
         CartSession::use($cart);
 
-        $option = new ShippingOption(
-            name: $collect ? 'Click & collect' : 'Standard delivery',
-            description: $collect ? 'Collect from your local branch' : 'Standard delivery',
-            identifier: $collect ? 'collection' : 'standard',
+        $option = $pickup ? self::pickupOption() : new ShippingOption(
+            name: 'Standard delivery',
+            description: 'Standard delivery',
+            identifier: 'standard',
             price: new PriceValue(0, $currency),
             taxClass: $taxClass,
-            pickupLocation: $collect ? Location::factory()->create(['accepts_pickup' => true]) : null,
         );
 
         ShippingManifest::addOption($option);
         $cart->refresh()->calculate()->setShippingOption($option);
 
         return $cart->refresh()->calculate();
+    }
+
+    /**
+     * A deliverable cart with `standard` stored and a pickup option on the
+     * manifest as well, so a test can move between the two methods.
+     */
+    public static function deliverableWithPickup(): Cart
+    {
+        $cart = self::orderable();
+
+        ShippingManifest::addOption(self::pickupOption());
+
+        return $cart->refresh();
+    }
+
+    /**
+     * A Lunar location customers can collect from. Create them before the
+     * cart: the pickup option carries whichever one is the default by then.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public static function pickupLocation(string $name, array $attributes = []): Location
+    {
+        return Location::factory()->acceptsPickup()->create([
+            'name' => $name,
+            'handle' => Str::slug($name),
+            ...$attributes,
+        ]);
+    }
+
+    /**
+     * What table-rate's pickup driver builds for a method with no location
+     * of its own: one option carrying the default pickup location.
+     */
+    private static function pickupOption(): ShippingOption
+    {
+        return new ShippingOption(
+            name: 'Click & collect',
+            description: 'Collect from your local branch',
+            identifier: 'collection',
+            price: new PriceValue(0, Currency::query()->where('default', true)->firstOrFail()),
+            taxClass: TaxClass::query()->where('default', true)->firstOrFail(),
+            pickupLocation: Location::defaultPickup() ?? self::pickupLocation('Trade Counter'),
+        );
     }
 
     /**

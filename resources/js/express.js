@@ -15,14 +15,15 @@ registerElement('stripe-express', StripeExpress)
 
 /**
  * Mounts the wallet region on a host page. `fulfilment` is the cart's own
- * mode (spec 0013 §G): there is no <LunarCheckout> ancestor to read it from
- * here, and a wallet that assumes delivery asks for a shipping address and a
- * courier rate, which overwrites a customer's collect choice. The host owns
- * that switch and can flip it after the mount, so the mode rides in a
- * reactive holder and the returned unmount function carries an `update()`
- * the host calls when its own projection changes.
+ * fulfilment method, 'shipping' or 'pickup' (spec 0015 §G): there is no
+ * <LunarCheckout> ancestor to read it from here, and a wallet that assumes
+ * shipping asks for a shipping address and a courier rate, which overwrites
+ * a customer's pickup choice. The host owns that switch and can flip it
+ * after the mount, so the method rides in a reactive holder and the returned
+ * unmount function carries an `update()` the host calls when its own
+ * projection changes.
  */
-export function mountExpress(el, { methods, startUrl, amount, currency = 'GBP', fulfilment = 'delivery' }) {
+export function mountExpress(el, { methods, startUrl, amount, currency = 'GBP', fulfilment = 'shipping' }) {
   const cart = reactive({ fulfilment })
 
   const app = createApp({
@@ -32,9 +33,9 @@ export function mountExpress(el, { methods, startUrl, amount, currency = 'GBP', 
 
   const unmount = () => app.unmount()
 
-  unmount.update = ({ fulfilment: mode }) => {
-    if (mode !== undefined) {
-      cart.fulfilment = mode
+  unmount.update = ({ fulfilment: method }) => {
+    if (method !== undefined) {
+      cart.fulfilment = method
     }
   }
 
