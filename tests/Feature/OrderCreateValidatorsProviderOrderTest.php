@@ -9,6 +9,8 @@ use Lunar\Tests\Checkout\Utils\CheckoutFirstProvidersTestCase;
 uses(CheckoutFirstProvidersTestCase::class);
 
 it('registers the pickup location validator when the checkout provider is listed before core', function () {
-    expect(Steps::for(StepList::OrderCreateValidation)->all())
-        ->toContain(ValidateCartForOrderCreation::class, PickupLocationRequired::class);
+    $validators = Steps::for(StepList::OrderCreateValidation)->all();
+
+    expect($validators)->toContain(ValidateCartForOrderCreation::class)
+        ->and(end($validators))->toBe(PickupLocationRequired::class);
 });

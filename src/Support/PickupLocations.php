@@ -85,7 +85,7 @@ final class PickupLocations
     {
         return self::method($cart) === Pickup::KEY
             && self::chosen($cart) === null
-            && self::offered()->count() > 1;
+            && Location::query()->acceptsPickup()->count() > 1;
     }
 
     public static function storedOptionIsPickup(Cart $cart): bool
