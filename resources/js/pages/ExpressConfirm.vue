@@ -6,7 +6,7 @@ import FloatingField from '../components/primitives/FloatingField.vue'
 import BrandHead from '../components/BrandHead.vue'
 import OrderSummary from '../components/OrderSummary.vue'
 import PayErrorToast from '../components/PayErrorToast.vue'
-import { PICKUP_UNAVAILABLE, createCheckout } from '../composables/useCheckout.js'
+import { createCheckout } from '../composables/useCheckout.js'
 import { useCheckoutTheme } from '../composables/useCheckoutTheme.js'
 import { useMarketingOptIn } from '../composables/useMarketingOptIn.js'
 import PolicyLink from '../components/PolicyLink.vue'
@@ -42,6 +42,7 @@ const {
   pickupLocation,
   pickupLocationRequired,
   pickupUnavailable,
+  pickupUnavailableMessage,
   selectPickupLocation,
   storeShippingAddress,
   storeElement,
@@ -354,7 +355,7 @@ async function confirmAndPay() {
   if (confirming.value || !canConfirm.value) return
 
   if (pickupUnavailable.value) {
-    payError.value = PICKUP_UNAVAILABLE
+    payError.value = pickupUnavailableMessage.value
     return
   }
 

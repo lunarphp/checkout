@@ -112,7 +112,8 @@ test('a single location is shown read only, with nothing to choose', async () =>
 test('collection is unavailable when no location accepts pickup', async () => {
   const html = await render(LunarCheckout, { checkout: checkout({ fulfilment: 'pickup', pickupLocations: [] }) })
 
-  assert.match(html, /Collection is not available/)
+  assert.match(html, /Collection is not available right now/)
+  assert.doesNotMatch(html, /for this address/)
 })
 
 test('collection is unavailable when the address has no pickup option', async () => {
@@ -120,7 +121,7 @@ test('collection is unavailable when the address has no pickup option', async ()
     checkout: checkout({ fulfilment: 'pickup', shippingId: null, shippingMethods: [{ id: 'standard', name: 'Standard delivery', sub: '', price: 495, pickup: false }] }),
   })
 
-  assert.match(html, /Collection is not available/)
+  assert.match(html, /Collection is not available for this address/)
 })
 
 test('the express confirm page shows where the order is collected from', async () => {

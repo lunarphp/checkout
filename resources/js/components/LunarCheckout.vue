@@ -14,7 +14,7 @@ import PayErrorToast from './PayErrorToast.vue'
 import SuccessOverlay from './SuccessOverlay.vue'
 import PolicyLink from './PolicyLink.vue'
 import LegalFooter from './LegalFooter.vue'
-import { PICKUP_UNAVAILABLE, createCheckout } from '../composables/useCheckout.js'
+import { createCheckout } from '../composables/useCheckout.js'
 import { useCheckoutTheme } from '../composables/useCheckoutTheme.js'
 import { resolveElement } from '../composables/elements.js'
 
@@ -28,7 +28,7 @@ const props = defineProps({
 })
 
 const store = createCheckout(props.checkout)
-const { state, totalLabel, pay, elementsIn, pickupUnavailable, deliveryUnavailable, deliveryUnavailableMessage, paymentBlocker, paysAtCheckout, payLabel } = store
+const { state, totalLabel, pay, elementsIn, pickupUnavailable, pickupUnavailableMessage, deliveryUnavailable, deliveryUnavailableMessage, paymentBlocker, paysAtCheckout, payLabel } = store
 
 // Partial reloads replace the `checkout` prop wholesale (only: ['checkout']);
 // pull the server-owned pieces back into the store.
@@ -136,7 +136,7 @@ const mSummaryOpen = ref(false)
               </button>
               <p v-if="pickupUnavailable" class="cta-hint" role="alert">
                 <span class="ico"><Icon name="alert-circle" :size="15" /></span>
-                {{ PICKUP_UNAVAILABLE }}
+                {{ pickupUnavailableMessage }}
               </p>
               <p v-else-if="deliveryUnavailable" class="cta-hint" role="alert">
                 <span class="ico"><Icon name="alert-circle" :size="15" /></span>

@@ -77,7 +77,7 @@ function useMyLocation() {
     <!-- Nowhere accepts pickup, or the address is out of zone: switch to delivery. -->
     <div v-if="pickupUnavailable" class="locked">
       <span class="ico"><Icon name="store" :size="17" /></span>
-      Click &amp; collect isn't available for this address.
+      {{ state.pickupLocations.length === 0 ? "Click & collect isn't available right now." : "Click & collect isn't available for this address." }}
     </div>
 
     <!-- One location: there is nothing to choose, shown read-only. -->

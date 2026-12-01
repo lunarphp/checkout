@@ -5,9 +5,11 @@ import { trackCheckoutEvent, trackCheckoutStart } from '../utils/analytics.js'
 
 export const CHECKOUT_KEY = Symbol('lunar-checkout')
 
-// Shown wherever a collected cart has no pickup option to store, so both the
-// pay boundary's refusal and the CTA hint read the same (spec 0015 §F).
+// Shown wherever a collected cart cannot be collected, so both the pay
+// boundary's refusal and the CTA hint read the same (spec 0015 §F). With no
+// location accepting pickup no address helps, so that case says so.
 export const PICKUP_UNAVAILABLE = 'Collection is not available for this address. Switch to delivery to continue.'
+export const PICKUP_NO_LOCATIONS = 'Collection is not available right now. Switch to delivery to continue.'
 
 // The delivering counterpart. The host usually has something better to say
 // (`deliveryNotice`, spec 0011 §H); this is the plain fact when it does not.
@@ -321,6 +323,7 @@ export function createCheckout(data) {
   const deliveryUnavailable = computed(
     () => state.fulfilment === 'shipping' && state.addressValid && deliveryMethods.value.length === 0,
   )
+  const pickupUnavailableMessage = computed(() => (state.pickupLocations.length === 0 ? PICKUP_NO_LOCATIONS : PICKUP_UNAVAILABLE))
   const deliveryUnavailableMessage = computed(() => state.deliveryNotice || DELIVERY_UNAVAILABLE)
   // Several locations on offer and none chosen: pay is blocked until one is.
   const pickupLocationRequired = computed(
@@ -541,7 +544,7 @@ export function createCheckout(data) {
     }
 
     if (pickupUnavailable.value) {
-      state.payError = PICKUP_UNAVAILABLE
+      state.payError = pickupUnavailableMessage.value
       return
     }
 
@@ -701,6 +704,7 @@ export function createCheckout(data) {
     shippingMethod,
     deliveryMethods,
     deliveryUnavailable,
+    pickupUnavailableMessage,
     deliveryUnavailableMessage,
     pickupOption,
     pickupAvailable,
