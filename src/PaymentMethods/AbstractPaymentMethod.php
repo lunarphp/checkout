@@ -3,13 +3,14 @@
 namespace Lunar\Checkout\PaymentMethods;
 
 use Lunar\Checkout\Contracts\PaymentMethod;
+use Lunar\Core\Enums\PaymentTerms;
 use Lunar\Core\Models\Cart;
 
 /**
  * Base for payment methods (spec 0002 §A). A gateway declares only what
  * differs — typically handle(), label(), driver() and component() — and
- * inherits the common defaults: needs an intent, always available, no express
- * placement, no client config.
+ * inherits the common defaults: needs an intent, always available, paid at
+ * the checkout (no payment terms), no express placement, no client config.
  *
  * Gate a method on the basket by overriding isAvailable(). A method only valid
  * for orders being collected, for instance, reads the applied shipping option:
@@ -37,6 +38,11 @@ abstract class AbstractPaymentMethod implements PaymentMethod
     public function isAvailable(Cart $cart): bool
     {
         return true;
+    }
+
+    public function paymentTerms(): ?PaymentTerms
+    {
+        return null;
     }
 
     public function supportsExpress(): bool

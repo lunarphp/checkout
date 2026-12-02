@@ -58,6 +58,8 @@ interface CheckoutDriver
      * For the synchronous path (`Open → Completed`) the pay gate runs here too,
      * against `$confirmationToken`. MUST be idempotent keyed on the session
      * uuid: a retry returns the existing order instead of double-creating.
+     * On the synchronous path the order carries the payment terms the pay
+     * boundary recorded in `meta.payment_terms` (null: paid at checkout).
      *
      * @throws PaymentConfirmationException
      */
@@ -81,7 +83,8 @@ interface CheckoutDriver
      * The pay-boundary gate (0010 §E): step 0 (live currency/channel equal the
      * pinned values), confirmation-token match, Gate 2, then the atomic pin —
      * one statement transitioning `Open → PaymentProcessing` with the pinned
-     * amounts + fingerprint.
+     * amounts + fingerprint. Whatever order it drafts or later places carries
+     * the payment terms recorded in `meta.payment_terms`.
      *
      * @throws PaymentConfirmationException
      * @throws CheckoutSessionConflictException

@@ -143,6 +143,20 @@ interface GuardsPayment
   arrives through `CompleteSessionOnPaymentSuccess` and gets the same stamp. Hosts that need
   more (an account reference snapshot, say) listen to `OrderPlacing`, which already carries
   the session.
+- **Payment terms** (added 2026-12-02). `PaymentMethod::paymentTerms(): ?PaymentTerms` names
+  the core terms a method's orders are placed on; `AbstractPaymentMethod` returns null
+  (paid at checkout) and `OnAccount` returns `OnAccount`. `pay()` writes
+  `meta.payment_terms` beside `payment_handle`, null included, so a later attempt with a
+  checkout-paid method clears an earlier method's terms. The Lunar driver sets them on the
+  cart (`Cart::setPaymentTerms()`) after the fingerprint check and before
+  `canCreateOrder()`, inside the locked transaction: at the pin before it drafts (async)
+  and in `complete()` before it creates or adopts (sync). Core's `FillOrderFromCart` copies
+  them onto the order and `ValidateCartForOrderCreation` checks them; a refusal surfaces as
+  `cart_not_orderable` and rolls the terms back. Terms are not a fingerprint input: they
+  change no amount and the customer's token predates the method choice. A draft is adopted
+  unrebuilt only when its terms also match the cart's. `OfflinePayment`'s configured
+  `terms` stay unused here, since this checkout never calls `authorize()` on the
+  synchronous path.
 
 ### E. UI
 

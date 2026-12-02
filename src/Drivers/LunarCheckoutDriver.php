@@ -38,6 +38,7 @@ use Lunar\Core\Contracts\Purchasable;
 use Lunar\Core\Contracts\ShippingManifest;
 use Lunar\Core\Drivers\FulfilmentMethods\Pickup;
 use Lunar\Core\Drivers\FulfilmentMethods\Shipping;
+use Lunar\Core\Enums\PaymentTerms;
 use Lunar\Core\Managers\DiscountManager;
 use Lunar\Core\Models\Cart;
 use Lunar\Core\Models\CartAddress;
@@ -165,6 +166,8 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
                 $this->assertPickupLocationChosen($cart);
                 $this->assertShippingOptionChosen($cart);
                 $this->assertContactKnown($session, $cart);
+                // The async path set them at the pin, where it drafted.
+                $this->applyPaymentTerms($session, $cart);
             }
 
             if ($isSync && ! $cart->canCreateOrder()) {
@@ -178,11 +181,21 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
              * capture. Any other draft (one an earlier failed attempt left, or
              * one a session pinned without the gate never refreshed) predates
              * a cart change: createOrder() reuses it and rebuilds it here.
+             *
+             * The fingerprint does not cover payment terms (they come with
+             * Pay, not with the page the customer confirmed), so a draft an
+             * earlier attempt built for another method must match the cart's
+             * terms too. The pin sets them before it drafts, so a draft built
+             * there always does.
              */
             $draft = $cart->draftOrder;
 
+            $adoptable = $draft !== null
+                && ($draft->meta['checkout_fingerprint'] ?? null) === $live->fingerprint
+                && $draft->payment_terms === ($cart->payment_terms ?? PaymentTerms::Checkout);
+
             $order = $cart->completedOrder
-                ?? ($draft !== null && ($draft->meta['checkout_fingerprint'] ?? null) === $live->fingerprint ? $draft : null)
+                ?? ($adoptable ? $draft : null)
                 ?? $cart->createOrder();
 
             $this->stampContactEmail($session, $cart, $order);
@@ -274,6 +287,31 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
     }
 
     /**
+     * The terms of the method chosen at Pay (`meta.payment_terms`, null when
+     * paid at the checkout) onto the locked cart, before core validates it
+     * for an order and copies it onto one. Set after the fingerprint check
+     * and inside the transaction, so a refused attempt rolls them back and
+     * leaves the cart as it was. Terms are not a fingerprint input: they
+     * change no amount, and the customer's token predates the method choice.
+     * A session completed without the pay boundary recorded no terms, and
+     * the cart's own are left alone.
+     */
+    private function applyPaymentTerms(CheckoutSession $session, Cart $cart): void
+    {
+        $meta = (array) $session->meta;
+
+        if (! array_key_exists('payment_terms', $meta)) {
+            return;
+        }
+
+        $terms = PaymentTerms::tryFrom((string) $meta['payment_terms']);
+
+        if ($cart->payment_terms !== $terms) {
+            $cart->setPaymentTerms($terms);
+        }
+    }
+
+    /**
      * Run the gateway's authorize() against the order for the session's
      * captured intent, so the money is recorded as Transaction rows on the
      * sync path exactly as the webhook path records it. The order is placed
@@ -351,6 +389,7 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
             $this->assertPickupLocationChosen($cart);
             $this->assertShippingOptionChosen($cart);
             $this->assertContactKnown($session, $cart);
+            $this->applyPaymentTerms($session, $cart);
 
             if (! $cart->canCreateOrder()) {
                 throw new PaymentConfirmationException('cart_not_orderable');
