@@ -6,6 +6,7 @@ use Closure;
 use Lunar\Checkout\Contracts\ExclusivePaymentMethod;
 use Lunar\Checkout\Contracts\GuardsPayment;
 use Lunar\Checkout\Models\CheckoutSession;
+use Lunar\Core\Enums\PaymentTerms;
 use Lunar\Core\Models\Cart;
 
 /**
@@ -69,6 +70,15 @@ class OnAccount extends Offline implements ExclusivePaymentMethod, GuardsPayment
     public function isAvailable(Cart $cart): bool
     {
         return static::$eligible !== null && (bool) (static::$eligible)($cart);
+    }
+
+    /**
+     * Placed unpaid and invoiced later, so the order reads "On account"
+     * rather than "Pending" (Order::isAwaitingPaymentByTerms()).
+     */
+    public function paymentTerms(): ?PaymentTerms
+    {
+        return PaymentTerms::OnAccount;
     }
 
     public function paymentBlocker(CheckoutSession $session, Cart $cart): ?string

@@ -1237,9 +1237,16 @@ class CheckoutController extends Controller
         // guard and the hold/sync adjustment above have both already had the
         // chance to reject the attempt (a blocked guard, a reauthorization
         // requirement, an unvoidable previous hold), so a rejected attempt
-        // never leaves a handle behind on the session.
+        // never leaves a handle behind on the session. The method's payment
+        // terms go beside it, null included, so a switch back to a method
+        // paid at the checkout clears the terms a previous attempt chose; the
+        // driver puts them on the cart under its lock, just before the order
+        // is drafted or created.
         $session->forceFill([
-            'meta' => array_merge((array) $session->meta, ['payment_handle' => $method->handle()]),
+            'meta' => array_merge((array) $session->meta, [
+                'payment_handle' => $method->handle(),
+                'payment_terms' => $method->paymentTerms()?->value,
+            ]),
         ])->save();
 
         try {

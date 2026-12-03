@@ -2,6 +2,7 @@
 
 namespace Lunar\Checkout\Contracts;
 
+use Lunar\Core\Enums\PaymentTerms;
 use Lunar\Core\Models\Cart;
 
 /**
@@ -51,6 +52,15 @@ interface PaymentMethod
      * spend threshold) cannot be selected by a crafted request either.
      */
     public function isAvailable(Cart $cart): bool;
+
+    /**
+     * The terms an order paid with this method is placed on: on account,
+     * on pickup, on delivery. Null means paid at the checkout. The pay
+     * boundary records them and the checkout driver sets them on the cart
+     * before the order is drafted or created, so core's order-creation
+     * validation checks them and the order carries them.
+     */
+    public function paymentTerms(): ?PaymentTerms;
 
     /**
      * Whether the method also renders in the express-wallet region.
