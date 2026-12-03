@@ -5,7 +5,7 @@ import DeliverySection from './DeliverySection.vue'
 import { useCheckout } from '../composables/useCheckout.js'
 import { distanceBetween, formatDistance } from '../utils/distance.js'
 
-const { state, pickupUnavailable, pickupLocationRequired, selectPickupLocation } = useCheckout()
+const { state, pickupUnavailable, pickupUnavailableForAddress, pickupLocationRequired, selectPickupLocation } = useCheckout()
 
 // --- Distance (spec 0015 §A) -------------------------------------------------
 //
@@ -74,10 +74,10 @@ function useMyLocation() {
       </h2>
     </div>
 
-    <!-- Nowhere accepts pickup, or the address is out of zone: switch to delivery. -->
+    <!-- Nowhere accepts pickup, no pickup option, or the address took it away: switch to delivery. -->
     <div v-if="pickupUnavailable" class="locked">
       <span class="ico"><Icon name="store" :size="17" /></span>
-      {{ state.pickupLocations.length === 0 ? "Click & collect isn't available right now." : "Click & collect isn't available for this address." }}
+      {{ pickupUnavailableForAddress ? "Click & collect isn't available for this address." : "Click & collect isn't available right now." }}
     </div>
 
     <!-- One location: there is nothing to choose, shown read-only. -->
