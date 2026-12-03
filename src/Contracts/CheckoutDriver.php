@@ -60,6 +60,8 @@ interface CheckoutDriver
      * uuid: a retry returns the existing order instead of double-creating.
      * On the synchronous path the order carries the payment terms the pay
      * boundary recorded in `meta.payment_terms` (null: paid at checkout).
+     * Throws only when the order was not placed: a failure after the order
+     * and the session's completion are committed is reported, not thrown.
      *
      * @throws PaymentConfirmationException
      */

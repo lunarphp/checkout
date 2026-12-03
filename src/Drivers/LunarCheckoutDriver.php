@@ -116,6 +116,11 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
      * (`PaymentProcessing`): the live cart must still match the fingerprint
      * pinned at the gate, which drafted the order. Idempotent keyed on the
      * session.
+     *
+     * The order and the session's completion commit together. Anything that
+     * throws once they have committed (an after-commit observer or listener,
+     * e.g. Scout indexing the order) is reported, not rethrown: the order
+     * stands, so no caller may treat it as a failed payment (spec 0010 §E.2).
      */
     public function complete(CheckoutSession $session, ?string $confirmationToken = null): mixed
     {
@@ -123,167 +128,200 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
             return $session->order_reference;
         }
 
-        return $this->db->transaction(function () use ($session, $confirmationToken) {
-            // Consistent-read protocol: lock the cart row, load everything
-            // once, verify and build the order from that same loaded set.
-            $cart = Cart::query()
-                ->whereKey((int) $session->cart_reference)
-                ->lockForUpdate()
-                ->first();
+        $placed = null;
 
-            if ($cart === null) {
-                throw new CheckoutSessionNotOperableException('The session\'s source cart no longer exists.');
-            }
+        try {
+            return $this->db->transaction(function () use ($session, $confirmationToken, &$placed) {
+                // Consistent-read protocol: lock the cart row, load everything
+                // once, verify and build the order from that same loaded set.
+                $cart = Cart::query()
+                    ->whereKey((int) $session->cart_reference)
+                    ->lockForUpdate()
+                    ->first();
 
-            $live = $this->buildSnapshot($cart->recalculate());
-
-            $isSync = $session->status instanceof Open;
-
-            if ($isSync) {
-                if ($session->isExpired()) {
-                    throw new CheckoutSessionNotOperableException('The checkout session has expired.');
+                if ($cart === null) {
+                    throw new CheckoutSessionNotOperableException('The session\'s source cart no longer exists.');
                 }
 
-                if ($confirmationToken === null) {
-                    throw new PaymentConfirmationException('missing_confirmation');
+                $live = $this->buildSnapshot($cart->recalculate());
+
+                $isSync = $session->status instanceof Open;
+
+                if ($isSync) {
+                    if ($session->isExpired()) {
+                        throw new CheckoutSessionNotOperableException('The checkout session has expired.');
+                    }
+
+                    if ($confirmationToken === null) {
+                        throw new PaymentConfirmationException('missing_confirmation');
+                    }
+
+                    $this->assertPinnedContext($session, $live);
+                    $expected = $confirmationToken;
+                } else {
+                    // Pinned at the pay gate; expiry never blocks completing a
+                    // PaymentProcessing session.
+                    $expected = $session->cart_fingerprint;
                 }
 
-                $this->assertPinnedContext($session, $live);
-                $expected = $confirmationToken;
-            } else {
-                // Pinned at the pay gate; expiry never blocks completing a
-                // PaymentProcessing session.
-                $expected = $session->cart_fingerprint;
+                if (! hash_equals($expected, $live->fingerprint)) {
+                    $this->events->dispatch(new CheckoutCompletionFailed($session, 'verify-mismatch'));
+
+                    throw new PaymentConfirmationException('fingerprint_mismatch');
+                }
+
+                if ($isSync) {
+                    $this->assertPickupLocationChosen($cart);
+                    $this->assertShippingOptionChosen($cart);
+                    $this->assertContactKnown($session, $cart);
+                    // The async path set them at the pin, where it drafted.
+                    $this->applyPaymentTerms($session, $cart);
+                }
+
+                if ($isSync && ! $cart->canCreateOrder()) {
+                    throw new PaymentConfirmationException('cart_not_orderable');
+                }
+
+                /*
+                 * Adopt the order a webhook-first authorize() already placed.
+                 * Otherwise adopt the draft as built only when the pay gate built
+                 * it from exactly the cart just verified, so no rebuild runs after
+                 * capture. Any other draft (one an earlier failed attempt left, or
+                 * one a session pinned without the gate never refreshed) predates
+                 * a cart change: createOrder() reuses it and rebuilds it here.
+                 *
+                 * The fingerprint does not cover payment terms (they come with
+                 * Pay, not with the page the customer confirmed), so a draft an
+                 * earlier attempt built for another method must match the cart's
+                 * terms too. The pin sets them before it drafts, so a draft built
+                 * there always does.
+                 */
+                $draft = $cart->draftOrder;
+
+                $adoptable = $draft !== null
+                    && ($draft->meta['checkout_fingerprint'] ?? null) === $live->fingerprint
+                    && $draft->payment_terms === ($cart->payment_terms ?? PaymentTerms::Checkout);
+
+                $order = $cart->completedOrder
+                    ?? ($adoptable ? $draft : null)
+                    ?? $cart->createOrder();
+
+                $this->stampContactEmail($session, $cart, $order);
+
+                /*
+                 * How the customer chose to pay, for the panel, mails and any
+                 * ERP feed (spec 0014 §D). The session records the handle at the
+                 * pay boundary; a webhook-first placement arrives here through
+                 * CompleteSessionOnPaymentSuccess with the same session.
+                 */
+                $handle = $session->meta['payment_handle'] ?? null;
+
+                if (is_string($handle) && $handle !== '' && ($order->meta['payment_method'] ?? null) !== $handle) {
+                    $order->update(['meta' => array_merge((array) $order->meta, ['payment_method' => $handle])]);
+                }
+
+                /*
+                 * Last point before the order becomes real, and the one place both
+                 * the sync and webhook-first paths converge (spec 0011 §F). Inside
+                 * the transaction and the cart-row lock, so a listener's writes are
+                 * atomic with placement. The event gets a clone: $order is stamped
+                 * with placed_at right below, and that must not retroactively
+                 * mutate the "about to be placed" snapshot a listener (or a faked
+                 * assertion) already read.
+                 */
+                $this->events->dispatch(new OrderPlacing(clone $order, $session));
+
+                $attributes = [
+                    'order_reference' => (string) $order->id,
+                    'completed_at' => now(),
+                    'active_cart_reference' => null,
+                ];
+
+                if ($isSync) {
+                    $attributes['amount_subtotal'] = $live->amountSubtotal;
+                    $attributes['amount_total'] = $live->amountTotal;
+                    $attributes['cart_fingerprint'] = $live->fingerprint;
+                }
+
+                /*
+                 * The session leaves PaymentProcessing before the gateway records
+                 * the payment below: authorize() fires PaymentAttemptEvent, and
+                 * CompleteSessionOnPaymentSuccess would otherwise find this very
+                 * session still pinned and complete it a second time from inside
+                 * the first. All of it sits in one transaction under the cart lock,
+                 * so nothing observes the session completed without its order.
+                 */
+                // Each path completes only from the status it verified: a session
+                // that reconcile reopened (refunded) while this ran must not be
+                // completed by the async path that read it PaymentProcessing.
+                $transitioned = $session->transitionGuarded(
+                    [$isSync ? Open::$name : PaymentProcessing::$name],
+                    Completed::$name,
+                    $attributes,
+                );
+
+                if (! $transitioned) {
+                    throw new CheckoutSessionConflictException('frozen');
+                }
+
+                /*
+                 * The webhook is a backstop over the gateway's shared authorize()
+                 * path, not the only writer of payment evidence (spec 0002 §E).
+                 * A PaymentProcessing session reaching here has captured money
+                 * behind its intent; run that same authorize() against the order
+                 * now, so the Transaction rows exist whether or not a webhook
+                 * ever arrives. Webhook-first placement already recorded them.
+                 */
+                if (! $isSync && ! $order->isPlaced()) {
+                    $this->recordPayment($session, $order);
+                }
+
+                /*
+                 * Completing the session places the order (spec 0002 §D). A gateway
+                 * that placed it during authorize() keeps its own timestamp; a
+                 * synchronous method — offline, pay-on-collection, a zero total —
+                 * has no gateway to do it, and would otherwise leave a draft order
+                 * behind a completed checkout. Stamping placed_at is what emits
+                 * OrderPlaced, so stock and fulfilment react either way.
+                 */
+                if (! $order->isPlaced()) {
+                    $order->update(['placed_at' => now()]);
+                }
+
+                $this->events->dispatch(new CheckoutSessionCompleted($session));
+
+                return $placed = $order;
+            });
+        } catch (\Throwable $e) {
+            // Only once the completion is in the database: anything that
+            // threw before the commit rolled it back and must surface.
+            if ($placed === null || ! $this->completionCommitted($session, $placed)) {
+                throw $e;
             }
 
-            if (! hash_equals($expected, $live->fingerprint)) {
-                $this->events->dispatch(new CheckoutCompletionFailed($session, 'verify-mismatch'));
+            report($e);
 
-                throw new PaymentConfirmationException('fingerprint_mismatch');
-            }
+            return $placed;
+        }
+    }
 
-            if ($isSync) {
-                $this->assertPickupLocationChosen($cart);
-                $this->assertShippingOptionChosen($cart);
-                $this->assertContactKnown($session, $cart);
-                // The async path set them at the pin, where it drafted.
-                $this->applyPaymentTerms($session, $cart);
-            }
-
-            if ($isSync && ! $cart->canCreateOrder()) {
-                throw new PaymentConfirmationException('cart_not_orderable');
-            }
-
-            /*
-             * Adopt the order a webhook-first authorize() already placed.
-             * Otherwise adopt the draft as built only when the pay gate built
-             * it from exactly the cart just verified, so no rebuild runs after
-             * capture. Any other draft (one an earlier failed attempt left, or
-             * one a session pinned without the gate never refreshed) predates
-             * a cart change: createOrder() reuses it and rebuilds it here.
-             *
-             * The fingerprint does not cover payment terms (they come with
-             * Pay, not with the page the customer confirmed), so a draft an
-             * earlier attempt built for another method must match the cart's
-             * terms too. The pin sets them before it drafts, so a draft built
-             * there always does.
-             */
-            $draft = $cart->draftOrder;
-
-            $adoptable = $draft !== null
-                && ($draft->meta['checkout_fingerprint'] ?? null) === $live->fingerprint
-                && $draft->payment_terms === ($cart->payment_terms ?? PaymentTerms::Checkout);
-
-            $order = $cart->completedOrder
-                ?? ($adoptable ? $draft : null)
-                ?? $cart->createOrder();
-
-            $this->stampContactEmail($session, $cart, $order);
-
-            /*
-             * How the customer chose to pay, for the panel, mails and any
-             * ERP feed (spec 0014 §D). The session records the handle at the
-             * pay boundary; a webhook-first placement arrives here through
-             * CompleteSessionOnPaymentSuccess with the same session.
-             */
-            $handle = $session->meta['payment_handle'] ?? null;
-
-            if (is_string($handle) && $handle !== '' && ($order->meta['payment_method'] ?? null) !== $handle) {
-                $order->update(['meta' => array_merge((array) $order->meta, ['payment_method' => $handle])]);
-            }
-
-            /*
-             * Last point before the order becomes real, and the one place both
-             * the sync and webhook-first paths converge (spec 0011 §F). Inside
-             * the transaction and the cart-row lock, so a listener's writes are
-             * atomic with placement. The event gets a clone: $order is stamped
-             * with placed_at right below, and that must not retroactively
-             * mutate the "about to be placed" snapshot a listener (or a faked
-             * assertion) already read.
-             */
-            $this->events->dispatch(new OrderPlacing(clone $order, $session));
-
-            $attributes = [
-                'order_reference' => (string) $order->id,
-                'completed_at' => now(),
-                'active_cart_reference' => null,
-            ];
-
-            if ($isSync) {
-                $attributes['amount_subtotal'] = $live->amountSubtotal;
-                $attributes['amount_total'] = $live->amountTotal;
-                $attributes['cart_fingerprint'] = $live->fingerprint;
-            }
-
-            /*
-             * The session leaves PaymentProcessing before the gateway records
-             * the payment below: authorize() fires PaymentAttemptEvent, and
-             * CompleteSessionOnPaymentSuccess would otherwise find this very
-             * session still pinned and complete it a second time from inside
-             * the first. All of it sits in one transaction under the cart lock,
-             * so nothing observes the session completed without its order.
-             */
-            // Each path completes only from the status it verified: a session
-            // that reconcile reopened (refunded) while this ran must not be
-            // completed by the async path that read it PaymentProcessing.
-            $transitioned = $session->transitionGuarded(
-                [$isSync ? Open::$name : PaymentProcessing::$name],
-                Completed::$name,
-                $attributes,
-            );
-
-            if (! $transitioned) {
-                throw new CheckoutSessionConflictException('frozen');
-            }
-
-            /*
-             * The webhook is a backstop over the gateway's shared authorize()
-             * path, not the only writer of payment evidence (spec 0002 §E).
-             * A PaymentProcessing session reaching here has captured money
-             * behind its intent; run that same authorize() against the order
-             * now, so the Transaction rows exist whether or not a webhook
-             * ever arrives. Webhook-first placement already recorded them.
-             */
-            if (! $isSync && ! $order->isPlaced()) {
-                $this->recordPayment($session, $order);
-            }
-
-            /*
-             * Completing the session places the order (spec 0002 §D). A gateway
-             * that placed it during authorize() keeps its own timestamp; a
-             * synchronous method — offline, pay-on-collection, a zero total —
-             * has no gateway to do it, and would otherwise leave a draft order
-             * behind a completed checkout. Stamping placed_at is what emits
-             * OrderPlaced, so stock and fulfilment react either way.
-             */
-            if (! $order->isPlaced()) {
-                $order->update(['placed_at' => now()]);
-            }
-
-            $this->events->dispatch(new CheckoutSessionCompleted($session));
-
-            return $order;
-        });
+    /**
+     * Whether the session's completion with this order is in the database, so
+     * the transaction that wrote it committed and whatever threw ran after
+     * that. A failed commit rolled the completion back and reads false here,
+     * as does a read that cannot reach the database.
+     */
+    private function completionCommitted(CheckoutSession $session, Order $order): bool
+    {
+        try {
+            return CheckoutSession::query()
+                ->whereKey($session->getKey())
+                ->where('status', Completed::$name)
+                ->where('order_reference', (string) $order->id)
+                ->exists();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**
