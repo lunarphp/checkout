@@ -374,7 +374,13 @@ second order, and the synchronous path creates or adopts it inside `complete()`:
    exception `complete()` throws counts as a failure, not only a confirmation
    mismatch: an order build, a placement listener or a database fault that
    rolls the completion back leaves money with no order, so it is reported and
-   resolves here. A deadlock or a lost database connection is the exception:
+   resolves here. The commit is the line: once the order and the guarded
+   `→ Completed` write have committed together, the order stands, and
+   `complete()` returns it and reports (never rethrows) whatever after-commit
+   code throws — an observer or listener registered `afterCommit`, such as
+   Scout indexing the order. No caller can then read a placed order as a
+   failed payment: the synchronous Pay answers `completed` and the customer
+   goes on to the confirmation. A deadlock or a lost database connection is the exception:
    it records a reconciliation attempt and retries on a later pass (a captured
    hold survives the retry, because `captureHold()` is idempotent per
    reference). Money goes back
@@ -707,7 +713,10 @@ states (`Expired`, etc.); the table does not duplicate those.
   placed is never refunded, and an order the gateway placed since the pin
   stalls to the operator instead of being refunded. A refunded or voided
   completion leaves the draft unplaced, and the next Pay reuses its id; a hold
-  is captured only after the pin drafted the order.
+  is captured only after the pin drafted the order. An exception thrown after
+  the completion committed (an after-commit observer on the order) is reported
+  and `complete()` returns the placed order, on the synchronous and async paths
+  alike; the session stays `Completed` with its `order_reference`.
 - Invalidating a `PaymentProcessing` session voids the intent first; an
   unabortable intent leaves the session in `PaymentProcessing` for §E.2 — never a
   terminal state with an unresolved charge.
