@@ -23,6 +23,15 @@ const choosePrompt = computed(() => (collecting.value ? 'Choose your address' : 
 const subcopy = computed(() =>
   collecting.value ? "We'll use this as your billing address." : '',
 )
+// AddressFields marks the phone optional itself; undefined keeps its default.
+const phoneLabel = computed(() => (collecting.value ? 'Phone (so the branch can contact you)' : undefined))
+const saveLabel = computed(() => {
+  if (collecting.value) {
+    return state.addressValid ? 'Update details' : 'Save & continue'
+  }
+
+  return state.addressValid ? 'Update address' : 'Save & see delivery options'
+})
 
 // Hydrate from the cart's stored address so a returning session round-trips.
 const stored = state.shippingAddress
@@ -383,7 +392,7 @@ function save() {
     </template>
 
     <template v-else>
-      <AddressFields :form="form" :errors="errors" />
+      <AddressFields :form="form" :errors="errors" :phone-label="phoneLabel" />
 
       <div class="stack" style="margin-top: 12px">
         <div v-if="showInstructions">
@@ -409,7 +418,7 @@ function save() {
 
         <button type="button" class="btn btn-secondary btn-step" :disabled="saving" @click="save">
           <span v-if="saving" class="spinner"></span>
-          <template v-else>{{ state.addressValid ? 'Update address' : 'Save & see delivery options' }}</template>
+          <template v-else>{{ saveLabel }}</template>
         </button>
       </div>
     </template>

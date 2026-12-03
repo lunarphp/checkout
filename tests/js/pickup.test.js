@@ -43,6 +43,7 @@ const checkout = (overrides) => ({
 let server
 let LunarCheckout
 let ExpressConfirm
+let createCheckout
 let warnings
 
 before(async () => {
@@ -56,6 +57,7 @@ before(async () => {
 
   LunarCheckout = (await server.ssrLoadModule('/resources/js/components/LunarCheckout.vue')).default
   ExpressConfirm = (await server.ssrLoadModule('/resources/js/pages/ExpressConfirm.vue')).default
+  ;({ createCheckout } = await server.ssrLoadModule('/resources/js/composables/useCheckout.js'))
 })
 
 after(() => server.close())
@@ -116,12 +118,50 @@ test('collection is unavailable when no location accepts pickup', async () => {
   assert.doesNotMatch(html, /for this address/)
 })
 
-test('collection is unavailable when the address has no pickup option', async () => {
+test('collection is unavailable right now when no pickup option has been offered', async () => {
   const html = await render(LunarCheckout, {
     checkout: checkout({ fulfilmentMethod: 'pickup', shippingId: null, shippingMethods: [{ id: 'standard', name: 'Standard delivery', sub: '', price: 495, pickup: false }] }),
   })
 
-  assert.match(html, /Collection is not available for this address/)
+  assert.match(html, /Collection is not available right now/)
+  assert.match(html, /Click &amp; collect isn&#39;t available right now/)
+  assert.doesNotMatch(html, /for this address/)
+})
+
+test('collection is unavailable for this address once the address takes the pickup option away', async () => {
+  let store
+
+  // The store provides itself, so it is created inside a component's setup.
+  await render({
+    setup() {
+      store = createCheckout(checkout({ fulfilmentMethod: 'pickup' }))
+
+      return () => null
+    },
+  })
+
+  assert.equal(store.pickupUnavailable.value, false)
+
+  store.sync(checkout({ fulfilmentMethod: 'pickup', shippingId: null, shippingMethods: [{ id: 'standard', name: 'Standard delivery', sub: '', price: 495, pickup: false }] }))
+
+  assert.equal(store.pickupUnavailable.value, true)
+  assert.equal(store.pickupUnavailableForAddress.value, true)
+  assert.match(store.pickupUnavailableMessage.value, /Collection is not available for this address/)
+})
+
+test('the details step of a collected cart uses collection wording', async () => {
+  const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'pickup', shippingAddress: null, addressComplete: false }) })
+
+  assert.match(html, /Save &amp; continue/)
+  assert.match(html, /Phone \(so the branch can contact you\) <span class="opt">\(optional\)<\/span>/)
+  assert.doesNotMatch(html, /delivery options|for delivery updates/)
+})
+
+test('the details step of a delivered cart keeps delivery wording', async () => {
+  const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'shipping', shippingId: null, shippingAddress: null, addressComplete: false }) })
+
+  assert.match(html, /Save &amp; see delivery options/)
+  assert.match(html, /Phone \(for delivery updates\)/)
 })
 
 test('the express confirm page shows where the order is collected from', async () => {

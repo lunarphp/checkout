@@ -6,8 +6,9 @@ import { trackCheckoutEvent, trackCheckoutStart } from '../utils/analytics.js'
 export const CHECKOUT_KEY = Symbol('lunar-checkout')
 
 // Shown wherever a collected cart cannot be collected, so both the pay
-// boundary's refusal and the CTA hint read the same (spec 0015 §F). With no
-// location accepting pickup no address helps, so that case says so.
+// boundary's refusal and the CTA hint read the same (spec 0015 §F). The
+// address is blamed only when it took away a pickup option this session
+// offered; otherwise (no location, no pickup option set up) no address helps.
 export const PICKUP_UNAVAILABLE = 'Collection is not available for this address. Switch to delivery to continue.'
 export const PICKUP_NO_LOCATIONS = 'Collection is not available right now. Switch to delivery to continue.'
 
@@ -89,6 +90,10 @@ export function createCheckout(data) {
     currency: data.currency ?? 'GBP',
     vatRate: data.vatRate ?? 0.2,
     shippingMethods: data.shippingMethods ?? [],
+    // Set once any projection has carried a pickup option. A pickup option
+    // missing after that went with the address; missing before it, it may
+    // never have been set up, so the address is not to blame.
+    pickupOffered: (data.shippingMethods ?? []).some((m) => m.pickup),
     // Selection is server state (the cart's stored option) — no client-side
     // default; nothing is "chosen" until the cart says so.
     shippingId: data.shippingId ?? null,
@@ -162,6 +167,7 @@ export function createCheckout(data) {
     state.distanceUnit = fresh.distanceUnit ?? null
     state.items = fresh.items ?? []
     state.shippingMethods = fresh.shippingMethods ?? []
+    state.pickupOffered = state.pickupOffered || state.shippingMethods.some((m) => m.pickup)
     state.shippingId = fresh.shippingId ?? null
     state.shippingAddress = fresh.shippingAddress ?? null
     state.billingAddress = fresh.billingAddress ?? null
@@ -323,7 +329,16 @@ export function createCheckout(data) {
   const deliveryUnavailable = computed(
     () => state.fulfilmentMethod === 'shipping' && state.addressValid && deliveryMethods.value.length === 0,
   )
-  const pickupUnavailableMessage = computed(() => (state.pickupLocations.length === 0 ? PICKUP_NO_LOCATIONS : PICKUP_UNAVAILABLE))
+  // Unavailable because of the saved address: somewhere accepts pickup, an
+  // earlier projection offered the option, and this address took it away.
+  const pickupUnavailableForAddress = computed(
+    () =>
+      state.pickupLocations.length > 0 &&
+      state.addressValid &&
+      pickupOption.value === null &&
+      state.pickupOffered,
+  )
+  const pickupUnavailableMessage = computed(() => (pickupUnavailableForAddress.value ? PICKUP_UNAVAILABLE : PICKUP_NO_LOCATIONS))
   const deliveryUnavailableMessage = computed(() => state.deliveryNotice || DELIVERY_UNAVAILABLE)
   // Several locations on offer and none chosen: pay is blocked until one is.
   const pickupLocationRequired = computed(
@@ -709,6 +724,7 @@ export function createCheckout(data) {
     pickupOption,
     pickupAvailable,
     pickupUnavailable,
+    pickupUnavailableForAddress,
     contactKnown,
     pickupLocation,
     pickupLocationRequired,

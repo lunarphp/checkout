@@ -184,10 +184,16 @@ error. Derived values use the same vocabulary: `pickupOption`, `pickupAvailable`
 
 1. The address block is unchanged from 0013 §F.1. A collected cart still captures the
    customer's own address, because Lunar needs a shipping address row before it can store the
-   pickup option, and the payment step uses it as the billing address.
+   pickup option, and the payment step uses it as the billing address. Its wording drops
+   delivery: "Your details", a "Save & continue" (then "Update details") button, and a phone
+   field labelled "Phone (so the branch can contact you)".
 2. `PickupSection.vue` shows a single location read only and several as a radio list, nearest
    first when an origin is known. With no location, or an address that has no pickup option, it
-   says collection is unavailable and Pay is disabled.
+   says collection is unavailable and Pay is disabled. It blames the address ("isn't available
+   for this address") only when the session has seen a pickup option and the saved address took
+   it away (`pickupUnavailableForAddress`); with no location, or no pickup option offered yet,
+   it says collection isn't available right now. The CTA hint and the pay boundary's message
+   follow the same rule.
 3. `ExpressConfirm.vue`'s "Collect from" row shows the chosen location, or the only one.
 4. `pickupLocation` falls back to the only location when the cart names none, matching what
    core will do with the order.
