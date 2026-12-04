@@ -4,6 +4,7 @@ namespace Lunar\Checkout\Support;
 
 use Illuminate\Support\Collection;
 use Lunar\Checkout\Contracts\LocatesCustomer;
+use Lunar\Checkout\Contracts\PickupLocationHours;
 use Lunar\Checkout\DataTypes\Coordinates;
 use Lunar\Core\Drivers\FulfilmentMethods\Pickup;
 use Lunar\Core\Drivers\FulfilmentMethods\Shipping;
@@ -45,6 +46,16 @@ final class PickupLocations
     {
         return app()->bound(LocatesCustomer::class)
             ? app(LocatesCustomer::class)->originFor($cart)
+            : null;
+    }
+
+    /**
+     * When the location is open, if the host bound a way to say.
+     */
+    public static function hours(Location $location): ?string
+    {
+        return app()->bound(PickupLocationHours::class)
+            ? app(PickupLocationHours::class)->hoursFor($location)
             : null;
     }
 

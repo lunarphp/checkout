@@ -9,7 +9,8 @@ use Lunar\Core\Models\Location;
  * (spec 0015 §A). `lines` are the location's address as display lines.
  * Lunar keeps no coordinates on a location, so a host that wants distances
  * stores them in the location's meta under `latitude` and `longitude`;
- * anything but two numbers reads as "not located".
+ * anything but two numbers reads as "not located". `hours` is the host's
+ * one-line opening hours (Contracts\PickupLocationHours), or null.
  */
 final readonly class PickupLocation
 {
@@ -22,9 +23,10 @@ final readonly class PickupLocation
         public string $name,
         public array $lines = [],
         public ?Coordinates $location = null,
+        public ?string $hours = null,
     ) {}
 
-    public static function fromModel(Location $location): self
+    public static function fromModel(Location $location, ?string $hours = null): self
     {
         $latitude = $location->meta['latitude'] ?? null;
         $longitude = $location->meta['longitude'] ?? null;
@@ -43,11 +45,12 @@ final readonly class PickupLocation
             location: is_numeric($latitude) && is_numeric($longitude)
                 ? new Coordinates((float) $latitude, (float) $longitude)
                 : null,
+            hours: filled($hours) ? $hours : null,
         );
     }
 
     /**
-     * @return array{id: string, name: string, lines: list<string>, location: array{latitude: float, longitude: float}|null}
+     * @return array{id: string, name: string, lines: list<string>, location: array{latitude: float, longitude: float}|null, hours: string|null}
      */
     public function toArray(): array
     {
@@ -56,6 +59,7 @@ final readonly class PickupLocation
             'name' => $this->name,
             'lines' => $this->lines,
             'location' => $this->location?->toArray(),
+            'hours' => $this->hours,
         ];
     }
 }

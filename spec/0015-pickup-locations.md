@@ -45,7 +45,7 @@ them in the order core picks its default: the default location first, then by na
 The checkout projects each one as a `DataTypes\PickupLocation`:
 
 ```
-{ id, name, lines, location }
+{ id, name, lines, location, hours }
 ```
 
 - `id` is the location's `public_id`. The integer key never leaves the server.
@@ -54,6 +54,11 @@ The checkout projects each one as a `DataTypes\PickupLocation`:
 - `location` is `{ latitude, longitude }` or null. Lunar keeps no coordinates on a location, so
   a host that wants distances stores them in the location's `meta` under `latitude` and
   `longitude`. Both must be numeric, otherwise the location reads as not located.
+- `hours` is one line saying when the location is open, or null. Lunar keeps no opening hours on
+  a location, so a host that has them binds `Contracts\PickupLocationHours`; the package binds
+  no default. It is asked on every projection rather than copied onto the location, because a
+  host usually changes hours on its own screens. A blank answer reads as null. The pickup step
+  and the express confirm page show it after the address.
 
 The count decides what the customer sees:
 
@@ -163,7 +168,7 @@ location's public id, or null), so a change to either after the pay-boundary pin
 
 ```
 fulfilmentMethod:  'shipping' | 'pickup'
-pickupLocations:   [{ id, name, lines, location }]     // [] when none accept pickup
+pickupLocations:   [{ id, name, lines, location, hours }]  // [] when none accept pickup
 pickupLocationId:  string | null                       // the chosen location's public id
 pickupOrigin:      { latitude, longitude } | null      // page projection only
 distanceUnit:      'mi' | 'km' | null                  // page projection only
@@ -216,7 +221,7 @@ A host on 0013 has to:
 
 1. Create a `Location` with `accepts_pickup` for each place it offered as a pickup point, with
    its address in the location's own columns. For distances, add `latitude` and `longitude` to
-   the location's `meta`.
+   the location's `meta`. To show opening hours, bind `Contracts\PickupLocationHours`.
 2. Remove its `PickupPointProvider` binding. If it implemented `LocatesCustomer` on the same
    class, bind that class to `LocatesCustomer` instead.
 3. Pass `shipping` or `pickup` and a `Location` to `SetsFulfilment`, and update anything that

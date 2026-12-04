@@ -744,7 +744,7 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
     public function getPickupLocations(CheckoutSession $session): array
     {
         return PickupLocations::offered()
-            ->map(fn (Location $location): array => PickupLocation::fromModel($location)->toArray())
+            ->map(fn (Location $location): array => PickupLocation::fromModel($location, PickupLocations::hours($location))->toArray())
             ->all();
     }
 

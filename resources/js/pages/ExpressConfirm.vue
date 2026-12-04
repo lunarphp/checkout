@@ -613,6 +613,7 @@ async function confirmAndPay() {
                       <template v-if="pickupLocation">
                         <span class="ln">{{ pickupLocation.name }}</span>
                         <span v-for="line in pickupLocation.lines" :key="line" class="ln muted">{{ line }}</span>
+                        <span v-if="pickupLocation.hours" class="ln muted">{{ pickupLocation.hours }}</span>
                       </template>
                       <template v-else-if="state.pickupLocations.length > 1">
                         <span class="ln muted">Choose where to collect</span>
@@ -646,7 +647,7 @@ async function confirmAndPay() {
                       <span class="radio" aria-hidden="true"></span>
                       <span class="pbody">
                         <span class="ptop"><span class="pname">{{ location.name }}</span></span>
-                        <span class="pmeta">{{ location.lines.join(' · ') }}</span>
+                        <span class="pmeta">{{ [...location.lines, location.hours].filter(Boolean).join(' · ') }}</span>
                       </span>
                     </button>
                   </div>

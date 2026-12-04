@@ -111,6 +111,20 @@ test('a single location is shown read only, with nothing to choose', async () =>
   assert.doesNotMatch(html, /role="radiogroup" aria-label="Choose where to collect your order"/)
 })
 
+test('a location shows the host opening hours after its address, and none when it has none', async () => {
+  const hours = 'Mon–Fri 7:30am–5pm'
+  const many = await render(LunarCheckout, {
+    checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocations: [london, { ...dartford, hours }] }),
+  })
+  const one = await render(LunarCheckout, {
+    checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocations: [{ ...dartford, hours }] }),
+  })
+
+  assert.match(many, /Unit 4 · DA2 6EP · Mon–Fri 7:30am–5pm/)
+  assert.match(many, /Camberwell · SE20 8RA<\/span>/)
+  assert.match(one, / · Mon–Fri 7:30am–5pm<\/span>/)
+})
+
 test('collection is unavailable when no location accepts pickup', async () => {
   const html = await render(LunarCheckout, { checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocations: [] }) })
 

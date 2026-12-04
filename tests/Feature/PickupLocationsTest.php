@@ -2,9 +2,11 @@
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Lunar\Checkout\Contracts\LocatesCustomer;
+use Lunar\Checkout\Contracts\PickupLocationHours;
 use Lunar\Checkout\DataTypes\Coordinates;
 use Lunar\Checkout\DataTypes\PickupLocation;
 use Lunar\Checkout\Support\PickupLocations;
+use Lunar\Core\Facades\CartSession;
 use Lunar\Core\Models\Cart;
 use Lunar\Core\Models\Location;
 use Lunar\Tests\Checkout\TestCase;
@@ -26,6 +28,7 @@ it('projects a location by its public id with its address as display lines', fun
         'name' => 'Dartford',
         'lines' => ['Unit 4', 'Trade Park', 'Dartford', 'DA2 6EP'],
         'location' => null,
+        'hours' => null,
     ]);
 });
 
@@ -62,6 +65,50 @@ it('projects location coordinates and the host origin when the host can locate t
         ->assertJsonPath('props.checkout.pickupLocations.1.location', ['latitude' => 51.4131, 'longitude' => -0.0554])
         ->assertJsonPath('props.checkout.pickupOrigin', ['latitude' => 51.5, 'longitude' => -0.1])
         ->assertJsonPath('props.checkout.distanceUnit', null);
+});
+
+it('projects each location\'s opening hours from the host, live on every render', function () {
+    $dartford = CheckoutCart::pickupLocation('Dartford');
+    CheckoutCart::pickupLocation('London');
+    $hours = ['Dartford' => 'Mon–Fri 7:30am–5pm', 'London' => ''];
+
+    app()->instance(PickupLocationHours::class, new class($hours) implements PickupLocationHours
+    {
+        /** @param  array<string, string>  $hours */
+        public function __construct(public array $hours) {}
+
+        public function hoursFor(Location $location): ?string
+        {
+            return $this->hours[$location->name] ?? null;
+        }
+    });
+
+    $cart = CheckoutCart::orderable(pickup: true);
+    $session = CheckoutCart::session($cart);
+
+    $this->get(route('lunar.checkout.show', $session->uuid), ['X-Inertia' => 'true'])
+        ->assertOk()
+        ->assertJsonPath('props.checkout.pickupLocations.0.id', $dartford->public_id)
+        ->assertJsonPath('props.checkout.pickupLocations.0.hours', 'Mon–Fri 7:30am–5pm')
+        // A blank answer reads as no hours, not an empty line.
+        ->assertJsonPath('props.checkout.pickupLocations.1.hours', null);
+
+    // The express start reads them again, so a change in between shows.
+    app(PickupLocationHours::class)->hours['Dartford'] = 'Closed today';
+    CartSession::use($cart);
+
+    $this->postJson(route('lunar.checkout.start'))
+        ->assertOk()
+        ->assertJsonPath('pickupLocations.0.hours', 'Closed today');
+});
+
+it('projects no hours when the host binds none', function () {
+    CheckoutCart::pickupLocation('Dartford');
+    $session = CheckoutCart::session(CheckoutCart::orderable(pickup: true));
+
+    $this->get(route('lunar.checkout.show', $session->uuid), ['X-Inertia' => 'true'])
+        ->assertOk()
+        ->assertJsonPath('props.checkout.pickupLocations.0.hours', null);
 });
 
 it('projects no origin when the host binds no way to locate the customer', function () {

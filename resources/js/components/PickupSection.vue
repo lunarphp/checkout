@@ -86,6 +86,7 @@ function useMyLocation() {
       <span>
         <strong>{{ state.pickupLocations[0].name }}</strong>
         <span v-for="(line, i) in state.pickupLocations[0].lines" :key="i" class="pmeta"> · {{ line }}</span>
+        <span v-if="state.pickupLocations[0].hours" class="pmeta"> · {{ state.pickupLocations[0].hours }}</span>
       </span>
     </div>
 
@@ -105,7 +106,7 @@ function useMyLocation() {
             <span class="pname">{{ location.name }}</span>
             <span v-if="location.distance !== null" class="pprice">{{ formatDistance(location.distance, unit) }}</span>
           </span>
-          <span class="pmeta">{{ location.lines.join(' · ') }}</span>
+          <span class="pmeta">{{ [...location.lines, location.hours].filter(Boolean).join(' · ') }}</span>
         </span>
       </button>
       <p v-if="pickupLocationRequired" class="help" role="alert">Choose where to collect to continue.</p>
