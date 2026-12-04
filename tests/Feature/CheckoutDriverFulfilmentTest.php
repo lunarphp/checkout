@@ -38,8 +38,8 @@ it('sets the method and the location through the driver and fires events', funct
         ->and($driver->getSelectedShippingOption($session))->toBe('collection')
         ->and($driver->getSelectedPickupLocation($session))->toBeNull()
         ->and($driver->getPickupLocations($session))->toBe([
-            ['id' => $dartford->public_id, 'name' => 'Dartford', 'lines' => [], 'location' => null],
-            ['id' => $london->public_id, 'name' => 'London', 'lines' => ['SE20 8RA'], 'location' => null],
+            ['id' => $dartford->public_id, 'name' => 'Dartford', 'lines' => [], 'location' => null, 'hours' => null],
+            ['id' => $london->public_id, 'name' => 'London', 'lines' => ['SE20 8RA'], 'location' => null, 'hours' => null],
         ]);
 
     $driver->setPickupLocation($session, $dartford->public_id);
