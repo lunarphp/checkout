@@ -22,11 +22,21 @@ use Lunar\Core\Models\Cart;
  * A method that takes an intent is checked when the registry first resolves
  * it, not when it is added: add() runs in some provider's boot(), and the
  * gateway driver it names may be extended by a provider that boots later.
+ * One misconfigured method fails the whole registry on purpose: checkout then
+ * renders its unavailable state rather than quietly trading without a card
+ * method the store configured.
  */
 class PaymentMethodRegistry implements PaymentMethodRegistryContract
 {
     /** @var array<int, class-string<PaymentMethod>|PaymentMethod> */
     private array $methods = [];
+
+    /**
+     * Whether every registered method has passed ensureVerifiable(). Reset by
+     * add(), so a method registered later is still checked. A failed check
+     * leaves it false: a misconfigured store keeps failing loudly.
+     */
+    private bool $verified = false;
 
     public function __construct(
         private readonly Container $container,
@@ -35,6 +45,7 @@ class PaymentMethodRegistry implements PaymentMethodRegistryContract
     public function add(string|PaymentMethod $method): static
     {
         $this->methods[] = $method;
+        $this->verified = false;
 
         return $this;
     }
@@ -47,7 +58,9 @@ class PaymentMethodRegistry implements PaymentMethodRegistryContract
             $instance = $this->resolve($method);
             $handle = $instance->handle();
 
-            $this->ensureVerifiable($instance);
+            if (! $this->verified) {
+                $this->ensureVerifiable($instance);
+            }
 
             if (isset($resolved[$handle])) {
                 throw new InvalidArgumentException("Duplicate payment method handle [{$handle}].");
@@ -55,6 +68,8 @@ class PaymentMethodRegistry implements PaymentMethodRegistryContract
 
             $resolved[$handle] = $instance;
         }
+
+        $this->verified = true;
 
         return array_values($resolved);
     }

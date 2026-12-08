@@ -41,9 +41,19 @@ class ContractTestMethod extends AbstractPaymentMethod
 {
     public static string $driver = 'unreportable';
 
+    /** How often the registry asked whether this method takes an intent. */
+    public static int $intentChecks = 0;
+
     public function handle(): string
     {
         return 'contract-card';
+    }
+
+    public function requiresIntent(): bool
+    {
+        static::$intentChecks++;
+
+        return true;
     }
 
     public function label(): string
@@ -64,6 +74,7 @@ class ContractTestMethod extends AbstractPaymentMethod
 
 beforeEach(function () {
     ContractTestMethod::$driver = 'unreportable';
+    ContractTestMethod::$intentChecks = 0;
 
     Payments::extend('unreportable', fn () => app(UnreportableIntentGateway::class));
     Payments::extend('reportable', fn () => app(ReportableIntentGateway::class));
@@ -112,4 +123,26 @@ it('accepts a method that takes no intent whatever its driver', function () {
         });
 
     expect(app(PaymentMethodRegistry::class)->all())->toHaveCount(2);
+});
+
+it('checks the driver contract once, and again after a method is added', function () {
+    ContractTestMethod::$driver = 'reportable';
+    $registry = app(PaymentMethodRegistry::class)->add(ContractTestMethod::class);
+
+    $registry->all();
+    $registry->all();
+
+    expect(ContractTestMethod::$intentChecks)->toBe(1);
+
+    $registry->add(Offline::class);
+    $registry->all();
+
+    expect(ContractTestMethod::$intentChecks)->toBe(2);
+});
+
+it('keeps refusing a misconfigured registry on every resolution', function () {
+    $registry = app(PaymentMethodRegistry::class)->add(ContractTestMethod::class);
+
+    expect(fn () => $registry->all())->toThrow(PaymentMethodMisconfiguredException::class)
+        ->and(fn () => $registry->all())->toThrow(PaymentMethodMisconfiguredException::class);
 });

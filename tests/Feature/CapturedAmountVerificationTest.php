@@ -2,6 +2,7 @@
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Lunar\Checkout\Contracts\Actions\ReconcilesCheckoutSession;
 use Lunar\Checkout\Contracts\PaymentMethodRegistry;
 use Lunar\Checkout\Events\CheckoutCompletionFailed;
@@ -50,6 +51,9 @@ class AmountTrackingGateway extends OfflinePayment implements CreatesPaymentInte
     /** Runs inside syncIntent(), after the gateway took the amount. */
     public static ?Closure $afterSync = null;
 
+    /** Thrown by fetchIntent() instead of reporting the intent. */
+    public static ?Throwable $fetchFails = null;
+
     /** @var array<int, array{amount: int, currency: string}> */
     public static array $refunds = [];
 
@@ -75,6 +79,10 @@ class AmountTrackingGateway extends OfflinePayment implements CreatesPaymentInte
 
     public function fetchIntent(Cart $cart, string $reference): ?PaymentIntentSnapshot
     {
+        if (static::$fetchFails !== null) {
+            throw static::$fetchFails;
+        }
+
         if (static::$intentCurrency === null) {
             return FakeIntents::snapshot($cart, static::$status, static::$intentAmount);
         }
@@ -151,6 +159,7 @@ beforeEach(function () {
     AmountTrackingGateway::$status = PaymentIntentStatus::Captured;
     AmountTrackingGateway::$syncCalls = 0;
     AmountTrackingGateway::$afterSync = null;
+    AmountTrackingGateway::$fetchFails = null;
     AmountTrackingGateway::$refunds = [];
     AmountTrackingGateway::$voids = [];
 
@@ -364,4 +373,19 @@ it('unpins with a stale-basket refusal when the cart grows between the intent sy
 
     expect($session->refresh()->status)->toBeInstanceOf(Completed::class)
         ->and(AmountTrackingGateway::$refunds)->toBeEmpty();
+});
+
+it('reports and lets a pay through when the gateway cannot report on the intent after the pin', function () {
+    Exceptions::fake();
+    [, $session] = amountTrackedCheckout();
+    AmountTrackingGateway::$fetchFails = new RuntimeException('Could not connect to the gateway.');
+
+    $this->postJson(route('lunar.checkout.pay', $session->uuid), [
+        'payment_method' => 'amount-card',
+        'fingerprint' => CheckoutCart::fingerprint($session),
+    ])->assertOk()->assertJsonPath('pinned', true);
+
+    expect($session->refresh()->status)->toBeInstanceOf(PaymentProcessing::class);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'Could not connect to the gateway.');
 });

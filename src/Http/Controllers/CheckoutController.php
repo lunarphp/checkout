@@ -1338,7 +1338,10 @@ class CheckoutController extends Controller
      * with the refusal the client already handles, so the customer
      * re-confirms against fresh totals instead of getting a refund later.
      *
-     * An intent the gateway cannot report on right now is let through: the
+     * The session is already pinned here, so any gateway failure (not only a
+     * PaymentIntentException: an SDK or transport error too) is reported and
+     * never escapes as a 500. A hold that cannot be adjusted unpins as above;
+     * an intent the gateway cannot report on right now is let through: the
      * completion check ({@see PaymentIntentGateway::coversPin()}) still
      * refuses money that does not match the pin.
      */
@@ -1359,7 +1362,7 @@ class CheckoutController extends Controller
 
             try {
                 $adjustment = $gateway->adjustHold($cart, $reference, new PriceValue($pinned, $cart->currency));
-            } catch (PaymentIntentException $e) {
+            } catch (\Throwable $e) {
                 report($e);
 
                 $adjustment = HoldAdjustment::NeedsReauthorization;
@@ -1382,7 +1385,7 @@ class CheckoutController extends Controller
 
         try {
             $intent = $gateway->fetchIntent($cart, $reference);
-        } catch (PaymentIntentException $e) {
+        } catch (\Throwable $e) {
             report($e);
 
             return;

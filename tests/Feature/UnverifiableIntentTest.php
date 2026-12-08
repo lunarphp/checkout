@@ -33,13 +33,14 @@ uses(TestCase::class, RefreshDatabase::class);
  */
 class UnverifiableIntentGateway extends OfflinePayment implements ReconcilesPaymentIntents
 {
-    /** One of 'throws', 'unknown', 'captured'. */
+    /** One of 'throws', 'transport', 'unknown', 'captured'. */
     public static string $report = 'throws';
 
     public function fetchIntent(Cart $cart, string $reference): ?PaymentIntentSnapshot
     {
         return match (static::$report) {
             'throws' => throw new PaymentIntentException('Gateway unreachable.'),
+            'transport' => throw new RuntimeException('Could not connect to the gateway.'),
             'unknown' => null,
             default => FakeIntents::snapshot($cart, PaymentIntentStatus::Captured),
         };
@@ -105,6 +106,7 @@ it('leaves the session pinned when the gateway success event cannot be verified'
     Event::assertNotDispatched(OrderPlaced::class);
 })->with([
     'fetch throws' => 'throws',
+    'fetch fails with a transport error' => 'transport',
     'fetch knows no such intent' => 'unknown',
 ]);
 

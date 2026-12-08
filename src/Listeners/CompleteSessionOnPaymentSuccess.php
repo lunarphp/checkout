@@ -10,7 +10,6 @@ use Lunar\Checkout\States\CheckoutSession\Open;
 use Lunar\Checkout\States\CheckoutSession\PaymentProcessing;
 use Lunar\Checkout\Support\PaymentIntentGateway;
 use Lunar\Core\Events\PaymentAttemptEvent;
-use Lunar\Core\Exceptions\PaymentIntentException;
 use Lunar\Core\Models\Order;
 
 /**
@@ -106,7 +105,9 @@ class CompleteSessionOnPaymentSuccess
 
         try {
             $intent = $gateway->fetchIntent($cart, $reference);
-        } catch (PaymentIntentException $e) {
+        } catch (\Throwable $e) {
+            // Any failure, SDK and transport errors included: the listener
+            // must not throw, and an unread intent is never completed.
             return $this->leaveForReconciliation($session, 'the gateway could not report on its intent.', $e->getMessage());
         }
 
