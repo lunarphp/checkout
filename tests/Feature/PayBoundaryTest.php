@@ -20,6 +20,7 @@ use Lunar\Core\Models\Order;
 use Lunar\Core\PaymentTypes\OfflinePayment;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
+use Lunar\Tests\Checkout\Utils\IntentCapableOfflinePayment;
 use Lunar\Tests\Checkout\Utils\WithoutIntentReconciliation;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -69,6 +70,11 @@ class IntentTestMethod extends SynchronousTestMethod
     public function handle(): string
     {
         return 'card';
+    }
+
+    public function driver(): string
+    {
+        return IntentCapableOfflinePayment::DRIVER;
     }
 
     public function requiresIntent(): bool

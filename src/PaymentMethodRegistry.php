@@ -8,6 +8,9 @@ use Lunar\Checkout\Contracts\ExclusivePaymentMethod;
 use Lunar\Checkout\Contracts\ExplainsUnavailability;
 use Lunar\Checkout\Contracts\PaymentMethod;
 use Lunar\Checkout\Contracts\PaymentMethodRegistry as PaymentMethodRegistryContract;
+use Lunar\Checkout\Exceptions\PaymentMethodMisconfiguredException;
+use Lunar\Core\Contracts\ReconcilesPaymentIntents;
+use Lunar\Core\Managers\PaymentManager;
 use Lunar\Core\Models\Cart;
 
 /**
@@ -15,6 +18,10 @@ use Lunar\Core\Models\Cart;
  * none — a gateway package or the host app registers methods in a provider's
  * boot(). With nothing registered the payment region projects empty and the
  * checkout reports not-placeable; core stays gateway-free.
+ *
+ * A method that takes an intent is checked when the registry first resolves
+ * it, not when it is added: add() runs in some provider's boot(), and the
+ * gateway driver it names may be extended by a provider that boots later.
  */
 class PaymentMethodRegistry implements PaymentMethodRegistryContract
 {
@@ -39,6 +46,8 @@ class PaymentMethodRegistry implements PaymentMethodRegistryContract
         foreach ($this->methods as $method) {
             $instance = $this->resolve($method);
             $handle = $instance->handle();
+
+            $this->ensureVerifiable($instance);
 
             if (isset($resolved[$handle])) {
                 throw new InvalidArgumentException("Duplicate payment method handle [{$handle}].");
@@ -93,6 +102,33 @@ class PaymentMethodRegistry implements PaymentMethodRegistryContract
         }
 
         return null;
+    }
+
+    /**
+     * A method that takes an intent must name a driver that can report on
+     * it: every completion checks the intent's captured amount against the
+     * pinned total, and an intent nothing can read would leave its session
+     * pinned for good.
+     *
+     * @throws PaymentMethodMisconfiguredException
+     */
+    private function ensureVerifiable(PaymentMethod $method): void
+    {
+        if (! $method->requiresIntent()) {
+            return;
+        }
+
+        $prefix = "Payment method [{$method->handle()}] requires a payment intent, but its driver [{$method->driver()}]";
+
+        try {
+            $driver = $this->container->make(PaymentManager::class)->driver($method->driver());
+        } catch (InvalidArgumentException $e) {
+            throw new PaymentMethodMisconfiguredException("{$prefix} could not be resolved.", previous: $e);
+        }
+
+        if (! $driver instanceof ReconcilesPaymentIntents) {
+            throw new PaymentMethodMisconfiguredException($prefix.' does not implement '.ReconcilesPaymentIntents::class.'.');
+        }
     }
 
     /**

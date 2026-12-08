@@ -29,17 +29,21 @@ use Lunar\Checkout\DeliveryCountries\ConfiguredCountries;
 use Lunar\Checkout\DeliveryCountries\ShippingZoneCountries;
 use Lunar\Checkout\Exceptions\CheckoutSessionConflictException;
 use Lunar\Checkout\Exceptions\CheckoutSessionNotOperableException;
+use Lunar\Checkout\Exceptions\PaymentMethodMisconfiguredException;
 use Lunar\Checkout\Listeners\CompleteSessionOnPaymentSuccess;
 use Lunar\Checkout\Managers\AddressLookupManager;
 use Lunar\Checkout\Managers\CheckoutSessionManager;
+use Lunar\Checkout\Models\CheckoutSession;
 use Lunar\Checkout\Session\SessionElementStore;
 use Lunar\Checkout\States\CheckoutSession\DefaultCheckoutSessionStateConfig;
 use Lunar\Checkout\Support\CheckoutAssets;
+use Lunar\Checkout\Support\SupportContact;
 use Lunar\Checkout\Validation\Cart\PickupLocationRequired;
 use Lunar\Core\Enums\StepList;
 use Lunar\Core\Events\PaymentAttemptEvent;
 use Lunar\Core\Facades\Steps;
 use Lunar\Shipping\Models\ShippingZone;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class CheckoutServiceProvider extends ServiceProvider
 {
@@ -243,7 +247,50 @@ class CheckoutServiceProvider extends ServiceProvider
                     'reason' => 'not_operable',
                 ], 410);
             });
+
+            // A payment method registered against a gateway the checkout
+            // cannot verify (spec 0010 §F). The handler has already reported
+            // it; the customer gets a 503 saying checkout is closed for now,
+            // never a raw 500. Scoped to the checkout's own routes so a host
+            // page resolving the registry keeps its own error handling.
+            $handler->renderable(function (PaymentMethodMisconfiguredException $e, Request $request) {
+                if (! $request->routeIs('lunar.checkout.*')) {
+                    return null;
+                }
+
+                return $this->renderCheckoutUnavailable($request);
+            });
         });
+    }
+
+    /**
+     * The checkout's "temporarily unavailable" state: JSON callers get the
+     * `message` the checkout client already shows for a refused request,
+     * page visits get the Unavailable page on the checkout's own root view.
+     */
+    private function renderCheckoutUnavailable(Request $request): SymfonyResponse
+    {
+        $message = 'Checkout is temporarily unavailable. Your basket has been saved, so please try again shortly or contact the store.';
+
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $message, 'reason' => 'unavailable'], 503);
+        }
+
+        $session = $request->route('session');
+        $theme = $this->app->make(CheckoutTheme::class);
+
+        Inertia::setRootView('lunar-checkout::app');
+
+        return Inertia::render('Unavailable', [
+            'support' => SupportContact::configured(),
+            'backUrl' => ($session instanceof CheckoutSession ? $session->cancel_url : null)
+                ?: (config('lunar.checkout.urls.cancel') ?: '/'),
+            'merchant' => (string) (config('lunar.checkout.merchant') ?: config('app.name')),
+            'theme' => $theme->tokens(),
+            'branding' => $theme->branding(),
+            'stylesheet' => $theme->stylesheet(),
+            'favicon' => $theme->favicon(),
+        ])->toResponse($request)->setStatusCode(503);
     }
 
     /**

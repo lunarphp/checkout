@@ -8,6 +8,7 @@ use Lunar\Core\Models\Cart;
 use Lunar\Core\Models\Customer;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
+use Lunar\Tests\Checkout\Utils\IntentCapableOfflinePayment;
 
 uses(TestCase::class, RefreshDatabase::class);
 
@@ -31,7 +32,7 @@ class NonExclusiveCardMethod extends AbstractPaymentMethod
 
     public function driver(): string
     {
-        return 'offline';
+        return IntentCapableOfflinePayment::DRIVER;
     }
 
     public function requiresIntent(): bool

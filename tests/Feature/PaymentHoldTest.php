@@ -80,9 +80,13 @@ class FakeHoldGateway extends OfflinePayment implements CreatesPaymentIntents, S
      */
     public static array $fetchScript = [];
 
-    public static int $holdAmount = 0;
+    /** What the hold authorised; null is "whatever the session pinned". */
+    public static ?int $holdAmount = null;
 
     public static ?string $walletLabel = null;
+
+    /** Runs inside adjustHold(), after the gateway took the amount. */
+    public static ?Closure $afterAdjust = null;
 
     public function createIntent(Cart $cart): PaymentIntentDescriptor
     {
@@ -111,7 +115,13 @@ class FakeHoldGateway extends OfflinePayment implements CreatesPaymentIntents, S
             'currency' => $amount->resolveCurrency()->code,
         ];
 
-        return static::$adjustOutcome;
+        $outcome = static::$adjustOutcome;
+
+        if (static::$afterAdjust !== null) {
+            (static::$afterAdjust)();
+        }
+
+        return $outcome;
     }
 
     public function captureHold(Cart $cart, string $reference, PriceValue $amount): void
@@ -395,8 +405,9 @@ beforeEach(function () {
     FakeHoldGateway::$throwOnVoid = false;
     FakeHoldGateway::$throwOnAdjust = false;
     FakeHoldGateway::$fetchScript = [];
-    FakeHoldGateway::$holdAmount = 0;
+    FakeHoldGateway::$holdAmount = null;
     FakeHoldGateway::$walletLabel = null;
+    FakeHoldGateway::$afterAdjust = null;
     IntentOnlyGateway::$voidedReferences = [];
     IntentOnlyGateway::$refundCalls = [];
     IntentOnlyGateway::$fetchStatus = PaymentIntentStatus::RequiresCapture;
@@ -521,6 +532,69 @@ it('adjusts the hold before pinning and rejects with NeedsReauthorization while 
     expect($session->refresh()->status)->toBeInstanceOf(Open::class);
 });
 
+it('adjusts the hold once when the pinned total is the one it was adjusted to', function () {
+    $session = mintHoldSession();
+
+    $this->postJson(route('lunar.checkout.pay', $session->uuid), [
+        'payment_method' => 'fake',
+        'fingerprint' => CheckoutCart::fingerprint($session),
+    ])->assertOk();
+
+    expect($session->refresh()->status)->toBeInstanceOf(PaymentProcessing::class)
+        ->and(FakeHoldGateway::$adjustCalls)->toHaveCount(1)
+        ->and(FakeHoldGateway::$adjustCalls[0]['amount'])->toBe((int) $session->amount_total);
+});
+
+it('brings the hold to the pinned total when the cart grows between the adjustment and the pin', function () {
+    $session = mintHoldSession();
+    $cart = Cart::query()->findOrFail((int) $session->cart_reference);
+    $cart->lines()->update(['quantity' => 5]);
+    $confirmed = CheckoutCart::fingerprint($session);
+
+    // Small when Pay is pressed; a concurrent storefront request grows it
+    // back to what the customer confirmed while the gateway answers.
+    $cart->lines()->update(['quantity' => 1]);
+    FakeHoldGateway::$afterAdjust = function () use ($cart) {
+        FakeHoldGateway::$afterAdjust = null;
+        $cart->lines()->update(['quantity' => 5]);
+    };
+
+    $this->postJson(route('lunar.checkout.pay', $session->uuid), [
+        'payment_method' => 'fake',
+        'fingerprint' => $confirmed,
+    ])->assertOk();
+
+    expect($session->refresh()->status)->toBeInstanceOf(PaymentProcessing::class)
+        ->and(FakeHoldGateway::$adjustCalls)->toHaveCount(2)
+        ->and(end(FakeHoldGateway::$adjustCalls)['amount'])->toBe((int) $session->amount_total);
+});
+
+it('unpins and asks for a fresh authorisation when the hold will not stretch to the pinned total', function () {
+    $session = mintHoldSession();
+    $reference = $session->payment_intent_ref;
+    $cart = Cart::query()->findOrFail((int) $session->cart_reference);
+    $cart->lines()->update(['quantity' => 5]);
+    $confirmed = CheckoutCart::fingerprint($session);
+
+    $cart->lines()->update(['quantity' => 1]);
+    FakeHoldGateway::$afterAdjust = function () use ($cart) {
+        FakeHoldGateway::$afterAdjust = null;
+        FakeHoldGateway::$adjustOutcome = HoldAdjustment::NeedsReauthorization;
+        $cart->lines()->update(['quantity' => 5]);
+    };
+
+    $this->postJson(route('lunar.checkout.pay', $session->uuid), [
+        'payment_method' => 'fake',
+        'fingerprint' => $confirmed,
+    ])
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.hold.0', 'hold_reauthorization_required');
+
+    expect($session->refresh()->status)->toBeInstanceOf(Open::class)
+        ->and($session->payment_intent_ref)->toBe($reference)
+        ->and(FakeHoldGateway::$captureCalls)->toBeEmpty();
+});
+
 it('asks for a fresh authorisation when the gateway refuses to adjust the hold', function () {
     Exceptions::fake();
     $session = mintHoldSession();
@@ -616,6 +690,32 @@ it('does not capture policy-mode requires_capture sessions (pre-existing manual 
     $this->get(route('lunar.checkout.processing', $session->uuid));
 
     expect(FakeHoldGateway::$captureCalls)->toBeEmpty()
+        ->and($session->refresh()->status)->toBeInstanceOf(Completed::class);
+});
+
+it('voids, never captures, a hold that authorised less than the pinned total', function () {
+    $session = mintPinnedHoldSession();
+    FakeHoldGateway::$fetchStatus = PaymentIntentStatus::RequiresCapture;
+    FakeHoldGateway::$holdAmount = $session->amount_total - 1;
+
+    $this->get(route('lunar.checkout.processing', $session->uuid));
+
+    expect(FakeHoldGateway::$captureCalls)->toBeEmpty()
+        ->and(FakeHoldGateway::$voidedReferences)->toBe(['hold_fake_pinned'])
+        ->and(FakeHoldGateway::$refundCalls)->toBeEmpty()
+        ->and($session->refresh()->status)->toBeInstanceOf(Open::class)
+        ->and(Order::query()->whereNotNull('placed_at')->count())->toBe(0);
+});
+
+it('captures the pinned total from a hold that authorised more', function () {
+    $session = mintPinnedHoldSession();
+    FakeHoldGateway::$fetchStatus = PaymentIntentStatus::RequiresCapture;
+    FakeHoldGateway::$holdAmount = $session->amount_total + 500;
+
+    $this->get(route('lunar.checkout.processing', $session->uuid));
+
+    expect(FakeHoldGateway::$captureCalls)->toHaveCount(1)
+        ->and(FakeHoldGateway::$captureCalls[0]['amount'])->toBe($session->amount_total)
         ->and($session->refresh()->status)->toBeInstanceOf(Completed::class);
 });
 

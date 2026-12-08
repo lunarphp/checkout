@@ -15,6 +15,10 @@ use Lunar\Checkout\States\CheckoutSession\PaymentProcessing;
 use Lunar\Core\Contracts\CreatesPaymentIntents;
 use Lunar\Core\DataObjects\PaymentAuthorize;
 use Lunar\Core\DataObjects\PaymentIntentDescriptor;
+use Lunar\Core\DataObjects\PaymentIntentSnapshot;
+use Lunar\Core\DataObjects\PaymentRefund;
+use Lunar\Core\DataObjects\PriceValue;
+use Lunar\Core\Enums\PaymentIntentStatus;
 use Lunar\Core\Events\PaymentAttemptEvent;
 use Lunar\Core\Facades\CartSession;
 use Lunar\Core\Facades\Payments;
@@ -23,18 +27,32 @@ use Lunar\Core\Models\Order;
 use Lunar\Core\PaymentTypes\OfflinePayment;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
-use Lunar\Tests\Checkout\Utils\WithoutIntentReconciliation;
+use Lunar\Tests\Checkout\Utils\FakeIntents;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-/** A Stripe-like gateway: the browser gets an intent it can confirm directly. */
+/**
+ * A Stripe-like gateway: the browser gets an intent it can confirm directly,
+ * and asked about it afterwards the gateway reports it captured for exactly
+ * what the session pinned.
+ */
 class WebhookFirstIntentGateway extends OfflinePayment implements CreatesPaymentIntents
 {
-    use WithoutIntentReconciliation;
-
     public function createIntent(Cart $cart): PaymentIntentDescriptor
     {
         return new PaymentIntentDescriptor('pi_webhook_first_'.$cart->id, clientPayload: ['client_secret' => 'secret_'.$cart->id]);
+    }
+
+    public function fetchIntent(Cart $cart, string $reference): ?PaymentIntentSnapshot
+    {
+        return FakeIntents::snapshot($cart, PaymentIntentStatus::Captured);
+    }
+
+    public function voidIntent(Cart $cart, string $reference): void {}
+
+    public function refundIntent(Cart $cart, string $reference, PriceValue $amount, string $idempotencyKey): PaymentRefund
+    {
+        return new PaymentRefund(success: true, reference: 'refund_'.$reference);
     }
 }
 
@@ -64,6 +82,26 @@ class WebhookFirstIntentMethod extends AbstractPaymentMethod
     {
         return 'stripe-card';
     }
+}
+
+beforeEach(function () {
+    Payments::extend('webhook-first-intents', fn () => app(WebhookFirstIntentGateway::class));
+});
+
+/**
+ * The cart's open session, holding the intent the payment form minted for
+ * it, the way the customer leaves it before confirming with the gateway.
+ */
+function openSessionWithIntent(Cart $cart): CheckoutSession
+{
+    CartSession::use($cart);
+    $session = app(CheckoutDriver::class)->resolveOrCreateSession($cart);
+    $session->forceFill([
+        'payment_intent_ref' => 'pi_webhook_first_'.$cart->id,
+        'meta' => ['payment_method' => 'webhook-first-intents'],
+    ])->save();
+
+    return $session->refresh();
 }
 
 /**
@@ -105,8 +143,7 @@ it('completes a session the customer never pinned when the gateway takes payment
     Event::fake([OrderPlacing::class]);
 
     $cart = CheckoutCart::orderable();
-    CartSession::use($cart);
-    $session = app(CheckoutDriver::class)->resolveOrCreateSession($cart);
+    $session = openSessionWithIntent($cart);
 
     expect($session->status)->toBeInstanceOf(Open::class);
 
@@ -123,6 +160,21 @@ it('completes a session the customer never pinned when the gateway takes payment
     Event::assertDispatched(OrderPlacing::class, fn (OrderPlacing $event): bool => $event->order->id === $order->id);
 });
 
+it('pins but never completes a session the gateway paid for when it carries no intent to verify', function () {
+    Event::fake([OrderPlacing::class]);
+
+    $cart = CheckoutCart::orderable();
+    CartSession::use($cart);
+    $session = app(CheckoutDriver::class)->resolveOrCreateSession($cart);
+
+    gatewayPlacesOrder($cart->createOrder());
+
+    expect($session->refresh()->status)->toBeInstanceOf(PaymentProcessing::class)
+        ->and($session->order_reference)->toBeNull();
+
+    Event::assertNotDispatched(OrderPlacing::class);
+});
+
 it('leaves an open session alone when the gateway reports a failed payment', function () {
     $cart = CheckoutCart::orderable();
     CartSession::use($cart);
@@ -137,8 +189,7 @@ it('completes only once when the gateway replays the success', function () {
     Event::fake([OrderPlacing::class]);
 
     $cart = CheckoutCart::orderable();
-    CartSession::use($cart);
-    $session = app(CheckoutDriver::class)->resolveOrCreateSession($cart);
+    $session = openSessionWithIntent($cart);
 
     $order = $cart->createOrder();
     gatewayPlacesOrder($order);
@@ -151,8 +202,7 @@ it('completes only once when the gateway replays the success', function () {
 
 it('adopts the payment even when the open session has expired', function () {
     $cart = CheckoutCart::orderable();
-    CartSession::use($cart);
-    $session = app(CheckoutDriver::class)->resolveOrCreateSession($cart);
+    $session = openSessionWithIntent($cart);
     $session->forceFill(['expires_at' => now()->subMinute()])->save();
 
     $order = $cart->createOrder();
@@ -190,7 +240,6 @@ it('never adopts an open hold-mode session', function () {
 });
 
 it('lets the browser that created the intent reach the confirmation after a webhook-first completion', function () {
-    Payments::extend('webhook-first-intents', fn () => app(WebhookFirstIntentGateway::class));
     app(PaymentMethodRegistry::class)->add(WebhookFirstIntentMethod::class);
 
     $session = CheckoutCart::session(CheckoutCart::orderable());
@@ -216,8 +265,7 @@ it('still completes when the pay step pins the session first, without flagging i
     Log::spy();
 
     $cart = CheckoutCart::orderable();
-    CartSession::use($cart);
-    $session = app(CheckoutDriver::class)->resolveOrCreateSession($cart);
+    $session = openSessionWithIntent($cart);
 
     raceTheListener(fn (CheckoutSession $s) => CheckoutSession::query()->whereKey($s->getKey())
         ->update(['status' => PaymentProcessing::$name, 'cart_fingerprint' => $s->cart_fingerprint]));

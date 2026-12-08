@@ -10,6 +10,7 @@ use Lunar\Core\Models\Cart;
 use Lunar\Core\Models\Order;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
+use Lunar\Tests\Checkout\Utils\IntentCapableOfflinePayment;
 
 uses(TestCase::class, RefreshDatabase::class);
 
@@ -30,7 +31,7 @@ class MinimalMethod extends AbstractPaymentMethod
 
     public function driver(): string
     {
-        return 'offline';
+        return IntentCapableOfflinePayment::DRIVER;
     }
 
     public function component(): string

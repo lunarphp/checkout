@@ -40,7 +40,9 @@ use Lunar\Checkout\States\CheckoutSession\Cancelled;
 use Lunar\Checkout\States\CheckoutSession\Completed;
 use Lunar\Checkout\States\CheckoutSession\Open;
 use Lunar\Checkout\States\CheckoutSession\PaymentProcessing;
+use Lunar\Checkout\Support\PaymentIntentGateway;
 use Lunar\Checkout\Support\PickupLocations;
+use Lunar\Checkout\Support\SupportContact;
 use Lunar\Core\Contracts\CreatesPaymentIntents;
 use Lunar\Core\Contracts\ReconcilesPaymentIntents;
 use Lunar\Core\Contracts\SupportsPaymentHolds;
@@ -1163,6 +1165,14 @@ class CheckoutController extends Controller
     {
         $this->ensureOwnership($session);
 
+        // Before any side effect: re-syncing the intent of a session already
+        // pinned would resize the money behind a total that is frozen. A
+        // completed session passes, so a retried synchronous Pay still
+        // answers with its order.
+        if (! $session->status instanceof Completed) {
+            $this->ensureWritable($session);
+        }
+
         $data = $request->validate([
             'fingerprint' => ['required', 'string'],
             'payment_method' => ['required', 'string'],
@@ -1186,6 +1196,9 @@ class CheckoutController extends Controller
          * dependent rates). Bring its amount in line with the total the
          * customer is looking at BEFORE the pin, so a fingerprint rejection
          * costs nothing and a confirmed charge is never the stale figure.
+         * This read of the cart is not the pin's, so the intent is checked
+         * against the pinned total once more after the pin
+         * (alignIntentWithPin()).
          *
          * A confirmed hold cannot be synced like an unconfirmed intent: it
          * stretches (incremental authorization) or it does not, so hold-mode
@@ -1196,7 +1209,9 @@ class CheckoutController extends Controller
          * refuses to resize an intent in another currency, and step 0 of
          * the gate below voids that intent and cancels the session anyway.
          */
-        if ($method->requiresIntent() && $amountTotal > 0 && $cart->currency->code === $session->currency_code) {
+        $gateway = null;
+
+        if ($method->requiresIntent() && $amountTotal > 0 && $session->status instanceof Open && $cart->currency->code === $session->currency_code) {
             $gateway = Payments::driver($method->driver());
 
             if ($session->isHoldMode() && $gateway instanceof SupportsPaymentHolds && $session->payment_intent_ref !== null) {
@@ -1299,6 +1314,8 @@ class CheckoutController extends Controller
             throw ValidationException::withMessages(['fingerprint' => $this->paymentRejectionMessage($e)]);
         }
 
+        $this->alignIntentWithPin($session, $cart, $gateway, $amountTotal);
+
         return response()->json([
             'pinned' => true,
             // A hold session needs no gateway confirmation step client-side:
@@ -1307,6 +1324,78 @@ class CheckoutController extends Controller
             'processing' => $session->isHoldMode()
                 ? route('lunar.checkout.processing', $session->uuid)
                 : null,
+        ]);
+    }
+
+    /**
+     * The pre-pin intent sync and the pin read the cart separately, so a cart
+     * edited between the two leaves the intent at another figure than the
+     * pinned `amount_total`. Settle that here, before the customer confirms
+     * anything: a hold is adjusted to the pinned amount itself (no extra call
+     * when it already was), and a synced intent is fetched and compared,
+     * since syncIntent() only ever reads the live cart. An intent that cannot
+     * carry the pinned amount unpins through the release path and answers
+     * with the refusal the client already handles, so the customer
+     * re-confirms against fresh totals instead of getting a refund later.
+     *
+     * An intent the gateway cannot report on right now is let through: the
+     * completion check ({@see PaymentIntentGateway::coversPin()}) still
+     * refuses money that does not match the pin.
+     */
+    private function alignIntentWithPin(CheckoutSessionModel $session, Cart $cart, ?object $gateway, int $adjustedTo): void
+    {
+        $reference = $session->payment_intent_ref;
+
+        if (! $session->status instanceof PaymentProcessing || $reference === null) {
+            return;
+        }
+
+        $pinned = (int) $session->amount_total;
+
+        if ($session->isHoldMode() && $gateway instanceof SupportsPaymentHolds) {
+            if ($pinned === $adjustedTo) {
+                return;
+            }
+
+            try {
+                $adjustment = $gateway->adjustHold($cart, $reference, new PriceValue($pinned, $cart->currency));
+            } catch (PaymentIntentException $e) {
+                report($e);
+
+                $adjustment = HoldAdjustment::NeedsReauthorization;
+            }
+
+            if ($adjustment === HoldAdjustment::Ok) {
+                return;
+            }
+
+            app(ReconcilesCheckoutSession::class)->release($session);
+
+            throw ValidationException::withMessages([
+                'hold' => 'hold_reauthorization_required',
+            ]);
+        }
+
+        if (! $gateway instanceof SyncsPaymentIntents) {
+            return;
+        }
+
+        try {
+            $intent = $gateway->fetchIntent($cart, $reference);
+        } catch (PaymentIntentException $e) {
+            report($e);
+
+            return;
+        }
+
+        if ($intent === null || app(PaymentIntentGateway::class)->coversPin($session, $intent)) {
+            return;
+        }
+
+        app(ReconcilesCheckoutSession::class)->release($session);
+
+        throw ValidationException::withMessages([
+            'fingerprint' => $this->paymentRejectionMessage(new PaymentConfirmationException('fingerprint_mismatch')),
         ]);
     }
 
@@ -1391,6 +1480,12 @@ class CheckoutController extends Controller
 
         return Inertia::render('Processing', [
             'pollUrl' => route('lunar.checkout.processing', $session->uuid),
+            // Reconciliation gave up on the gateway's word: the page stops
+            // polling and holds, with what the customer needs to reach the
+            // store about a payment that may have gone through.
+            'stalled' => (bool) ($session->meta['reconciliation_stalled'] ?? false),
+            'reference' => $session->uuid,
+            'support' => SupportContact::configured(),
             'merchant' => $this->merchant(),
             'theme' => $theme->tokens(),
             'branding' => $theme->branding(),

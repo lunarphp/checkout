@@ -7,8 +7,10 @@ use Illuminate\Filesystem\Filesystem;
 use Inertia\ServiceProvider as InertiaServiceProvider;
 use Lunar\Checkout\CheckoutServiceProvider;
 use Lunar\Core\LunarServiceProvider;
+use Lunar\Core\Managers\PaymentManager;
 use Lunar\Nestedset\NestedSetServiceProvider;
 use Lunar\Shipping\ShippingServiceProvider;
+use Lunar\Tests\Checkout\Utils\IntentCapableOfflinePayment;
 use Orchestra\Testbench\TestCase as BaseTestCase;
 use Spatie\Activitylog\ActivitylogServiceProvider;
 use Spatie\LaravelBlink\BlinkServiceProvider;
@@ -55,6 +57,13 @@ class TestCase extends BaseTestCase
         Model::preventLazyLoading();
 
         $this->configureStorage($app);
+
+        // The driver behind test methods that take an intent but never
+        // settle one (core's offline type cannot report on an intent).
+        $app->afterResolving(PaymentManager::class, fn (PaymentManager $payments) => $payments->extend(
+            IntentCapableOfflinePayment::DRIVER,
+            fn () => $app->make(IntentCapableOfflinePayment::class),
+        ));
 
         match (env('DB_DRIVER', 'sqlite')) {
             'mysql' => $this->configureMysql($app),

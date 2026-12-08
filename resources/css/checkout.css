@@ -2160,6 +2160,44 @@
     line-height: var(--leading-normal);
     color: var(--fg-secondary);
   }
+  .processing-reference {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    padding: 12px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+  }
+  .processing-reference-label {
+    font-size: var(--text-xs);
+    color: var(--fg-secondary);
+  }
+  .processing-reference-value {
+    font-size: var(--text-sm);
+    color: var(--fg-primary);
+    word-break: break-all;
+    user-select: all;
+  }
+  .processing-support {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 20px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+  }
+  .processing-support a {
+    color: var(--accent);
+    font-weight: var(--weight-semibold);
+  }
+  .unavailable-back {
+    padding: 10px 18px;
+    text-decoration: none;
+  }
   .success-overlay {
     position: fixed;
     inset: 0;

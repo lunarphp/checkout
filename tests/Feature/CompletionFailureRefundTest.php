@@ -43,7 +43,7 @@ class CapturedIntentGateway extends OfflinePayment implements CreatesPaymentInte
 
     public static bool $refundFails = false;
 
-    public static int $captured = 0;
+    public static ?int $captured = null;
 
     /** What the gateway holds as refunded, whatever the caller heard back. */
     public static int $refunded = 0;
@@ -115,7 +115,7 @@ class CapturedIntentMethod extends AbstractPaymentMethod
 beforeEach(function () {
     CapturedIntentGateway::$refunds = [];
     CapturedIntentGateway::$refundFails = false;
-    CapturedIntentGateway::$captured = 0;
+    CapturedIntentGateway::$captured = null;
     CapturedIntentGateway::$refunded = 0;
     CapturedIntentGateway::$failAfterRefunding = null;
 
@@ -331,7 +331,9 @@ it('refuses to refund in another currency when the store no longer has the pinne
         ->and($session->refresh()->status)->toBeInstanceOf(PaymentProcessing::class)
         ->and($session->reconciliation_attempts)->toBe(1);
 
-    Event::assertDispatched(CheckoutCompletionFailed::class, fn (CheckoutCompletionFailed $event): bool => $event->reason === 'refund-failed');
+    // The intent is in the pinned currency, so the gateway cannot report it
+    // either: the pass stops before any money decision.
+    Event::assertNotDispatched(CheckoutCompletionFailed::class);
 
     expect(fn () => app(ReconcilesCheckoutSession::class)->execute($session, 'refund'))
         ->toThrow(PaymentIntentException::class, 'USD');

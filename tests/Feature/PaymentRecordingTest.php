@@ -4,9 +4,11 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Exceptions;
 use Lunar\Checkout\Contracts\PaymentMethodRegistry;
 use Lunar\Checkout\Exceptions\PaymentRecordingException;
+use Lunar\Checkout\Exceptions\PaymentRefusedException;
 use Lunar\Checkout\Models\CheckoutSession;
 use Lunar\Checkout\PaymentMethods\AbstractPaymentMethod;
 use Lunar\Checkout\States\CheckoutSession\Completed;
+use Lunar\Checkout\States\CheckoutSession\Open;
 use Lunar\Checkout\States\CheckoutSession\PaymentProcessing;
 use Lunar\Core\Contracts\CreatesPaymentIntents;
 use Lunar\Core\DataObjects\PaymentAuthorize;
@@ -40,6 +42,12 @@ class RecordingGateway extends OfflinePayment implements CreatesPaymentIntents
 
     public static bool $throwOnAuthorize = false;
 
+    /** A refusal authorize() answers with instead of recording, as Stripe's does. */
+    public static ?string $refuseWith = null;
+
+    /** @var array<int, int> */
+    public static array $refunds = [];
+
     public function createIntent(Cart $cart): PaymentIntentDescriptor
     {
         return new PaymentIntentDescriptor('pi_recording_'.$cart->id);
@@ -54,6 +62,8 @@ class RecordingGateway extends OfflinePayment implements CreatesPaymentIntents
 
     public function refundIntent(Cart $cart, string $reference, PriceValue $amount, string $idempotencyKey): PaymentRefund
     {
+        static::$refunds[] = $amount->value;
+
         return new PaymentRefund(success: true, reference: 'refund_'.$reference);
     }
 
@@ -68,6 +78,10 @@ class RecordingGateway extends OfflinePayment implements CreatesPaymentIntents
 
         if (static::$throwOnAuthorize) {
             throw new RuntimeException('gateway unreachable');
+        }
+
+        if (static::$refuseWith !== null) {
+            return new PaymentAuthorize(success: false, message: static::$refuseWith, orderId: $this->order->id, paymentType: 'recording');
         }
 
         $this->order->transactions()->create([
@@ -114,6 +128,8 @@ class RecordingMethod extends AbstractPaymentMethod
 beforeEach(function () {
     RecordingGateway::$authorizeCalls = [];
     RecordingGateway::$throwOnAuthorize = false;
+    RecordingGateway::$refuseWith = null;
+    RecordingGateway::$refunds = [];
 
     Payments::extend('recording', fn () => app(RecordingGateway::class));
     app(PaymentMethodRegistry::class)->add(RecordingMethod::class);
@@ -178,6 +194,23 @@ it('still places the order and completes when the gateway cannot record the paym
         ->and($order->transactions()->count())->toBe(0);
 
     Exceptions::assertReported(PaymentRecordingException::class);
+});
+
+it('refunds instead of placing the order when the gateway refuses to record the payment', function () {
+    Exceptions::fake();
+    RecordingGateway::$refuseWith = 'Payment intent amount does not match order total';
+    $session = pinnedRecordingSession();
+
+    $this->get(route('lunar.checkout.processing', $session->uuid));
+
+    $session->refresh();
+
+    expect($session->status)->toBeInstanceOf(Open::class)
+        ->and($session->order_reference)->toBeNull()
+        ->and(Order::query()->whereNotNull('placed_at')->count())->toBe(0)
+        ->and(RecordingGateway::$refunds)->toBe([$session->amount_total]);
+
+    Exceptions::assertReported(PaymentRefusedException::class);
 });
 
 it('does not authorize again when the gateway already placed the order webhook-first', function () {

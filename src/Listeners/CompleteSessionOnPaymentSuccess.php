@@ -8,7 +8,9 @@ use Lunar\Checkout\Contracts\CheckoutDriver;
 use Lunar\Checkout\Models\CheckoutSession;
 use Lunar\Checkout\States\CheckoutSession\Open;
 use Lunar\Checkout\States\CheckoutSession\PaymentProcessing;
+use Lunar\Checkout\Support\PaymentIntentGateway;
 use Lunar\Core\Events\PaymentAttemptEvent;
+use Lunar\Core\Exceptions\PaymentIntentException;
 use Lunar\Core\Models\Order;
 
 /**
@@ -31,6 +33,7 @@ class CompleteSessionOnPaymentSuccess
 {
     public function __construct(
         private readonly CheckoutDriver $driver,
+        private readonly PaymentIntentGateway $gateways,
     ) {}
 
     public function handle(PaymentAttemptEvent $event): void
@@ -73,7 +76,57 @@ class CompleteSessionOnPaymentSuccess
             return;
         }
 
+        if (! $this->intentCoversPin($session)) {
+            return;
+        }
+
         $this->driver->complete($session);
+    }
+
+    /**
+     * Whether the session's intent holds the pinned amount, read from the
+     * gateway rather than taken on the success event's word: not every
+     * gateway's authorize() checks the amount, and one that does checks it
+     * against the order, not the pin. Anything short of a verified match
+     * leaves the session pinned for reconciliation: a mismatch sends the
+     * money back (or stalls to the operator when the gateway already placed
+     * the order), and an intent the gateway cannot report on right now is
+     * retried by the sweep until it can, or stalls to the operator. Never
+     * completed unverified.
+     */
+    private function intentCoversPin(CheckoutSession $session): bool
+    {
+        $gateway = $this->gateways->for($session);
+        $cart = $this->gateways->cartFor($session);
+        $reference = $session->payment_intent_ref;
+
+        if ($gateway === null || $cart === null || $reference === null) {
+            return $this->leaveForReconciliation($session, 'the intent cannot be read.');
+        }
+
+        try {
+            $intent = $gateway->fetchIntent($cart, $reference);
+        } catch (PaymentIntentException $e) {
+            return $this->leaveForReconciliation($session, 'the gateway could not report on its intent.', $e->getMessage());
+        }
+
+        if ($intent === null) {
+            return $this->leaveForReconciliation($session, 'the gateway does not know its intent.');
+        }
+
+        return $this->gateways->coversPin($session, $intent)
+            || $this->leaveForReconciliation($session, 'its intent does not hold the pinned total.');
+    }
+
+    private function leaveForReconciliation(CheckoutSession $session, string $why, ?string $error = null): false
+    {
+        Log::warning('Checkout session left for reconciliation: '.$why, array_filter([
+            'checkout_session' => $session->uuid,
+            'intent' => $session->payment_intent_ref,
+            'error' => $error,
+        ]));
+
+        return false;
     }
 
     /**
