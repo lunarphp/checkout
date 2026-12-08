@@ -4,6 +4,8 @@ namespace Lunar\Checkout\Support;
 
 use Lunar\Checkout\Models\CheckoutSession;
 use Lunar\Core\Contracts\ReconcilesPaymentIntents;
+use Lunar\Core\DataObjects\PaymentIntentSnapshot;
+use Lunar\Core\Enums\PaymentIntentStatus;
 use Lunar\Core\Managers\PaymentManager;
 use Lunar\Core\Models\Cart;
 
@@ -45,5 +47,31 @@ class PaymentIntentGateway
     public function cartFor(CheckoutSession $session): ?Cart
     {
         return Cart::query()->withTrashed()->find((int) $session->cart_reference);
+    }
+
+    /**
+     * Whether the money behind an intent is exactly what the session pinned:
+     * the captured amount once captured, otherwise the authorised amount, in
+     * the pinned currency. An uncaptured hold is captured for the pinned
+     * amount at completion, so its authorisation need only cover it. Without
+     * this, an intent the gateway resized after the pin (a re-entered pay
+     * boundary, a cart edited while the gateway answered) would complete an
+     * order for money that was never taken.
+     */
+    public function coversPin(CheckoutSession $session, PaymentIntentSnapshot $intent): bool
+    {
+        $money = $intent->status === PaymentIntentStatus::Captured ? $intent->captured : $intent->amount;
+
+        if (strcasecmp($money->resolveCurrency()->code, (string) $session->currency_code) !== 0) {
+            return false;
+        }
+
+        $pinned = (int) $session->amount_total;
+
+        if ($session->isHoldMode() && $intent->status === PaymentIntentStatus::RequiresCapture) {
+            return $money->value >= $pinned;
+        }
+
+        return $money->value === $pinned;
     }
 }

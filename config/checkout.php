@@ -33,6 +33,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Support contact
+    |--------------------------------------------------------------------------
+    |
+    | How a customer reaches the store when their payment cannot be confirmed
+    | yet: the processing page shows these beside their checkout reference and
+    | asks them not to pay again. Unset ones are left out.
+    |
+    */
+
+    'support' => [
+        'phone' => env('CHECKOUT_SUPPORT_PHONE'),
+        'email' => env('CHECKOUT_SUPPORT_EMAIL'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Package routes
     |--------------------------------------------------------------------------
     |

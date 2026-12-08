@@ -21,6 +21,7 @@ use Lunar\Core\Models\Price;
 use Lunar\Core\PaymentTypes\OfflinePayment;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
+use Lunar\Tests\Checkout\Utils\IntentCapableOfflinePayment;
 use Lunar\Tests\Checkout\Utils\WithoutIntentReconciliation;
 use Spatie\LaravelBlink\BlinkFacade as Blink;
 
@@ -112,7 +113,7 @@ class FreshLimitedAccountMethod extends AbstractPaymentMethod
 
     public function driver(): string
     {
-        return 'offline';
+        return IntentCapableOfflinePayment::DRIVER;
     }
 
     public function component(): string

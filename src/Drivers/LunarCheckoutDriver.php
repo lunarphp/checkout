@@ -28,6 +28,7 @@ use Lunar\Checkout\Exceptions\CheckoutSessionConflictException;
 use Lunar\Checkout\Exceptions\CheckoutSessionNotOperableException;
 use Lunar\Checkout\Exceptions\PaymentConfirmationException;
 use Lunar\Checkout\Exceptions\PaymentRecordingException;
+use Lunar\Checkout\Exceptions\PaymentRefusedException;
 use Lunar\Checkout\Models\CheckoutSession;
 use Lunar\Checkout\States\CheckoutSession\Completed;
 use Lunar\Checkout\States\CheckoutSession\Open;
@@ -352,9 +353,14 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
     /**
      * Run the gateway's authorize() against the order for the session's
      * captured intent, so the money is recorded as Transaction rows on the
-     * sync path exactly as the webhook path records it. The order is placed
-     * either way: a charge without an order is the one outcome the completion
-     * boundary must never produce, and missing evidence is recoverable.
+     * sync path exactly as the webhook path records it. A gateway that throws
+     * leaves the order placed: a charge without an order is the one outcome
+     * the completion boundary must never produce, and missing evidence is
+     * recoverable. A gateway that answers with a refusal (an intent for
+     * another amount, or another cart's) is a verdict on the money instead,
+     * so the completion rolls back and the caller returns the money.
+     *
+     * @throws PaymentRefusedException
      */
     private function recordPayment(CheckoutSession $session, Order $order): void
     {
@@ -373,12 +379,20 @@ class LunarCheckoutDriver extends AbstractCheckoutDriver
         try {
             // `reference` is the key core's CreatesPaymentIntents documents;
             // `payment_intent` is the one drivers read before it.
-            $gateway->order($order)->withData(['reference' => $reference, 'payment_intent' => $reference])->authorize();
+            $authorize = $gateway->order($order)->withData(['reference' => $reference, 'payment_intent' => $reference])->authorize();
         } catch (\Throwable $e) {
             report(new PaymentRecordingException(
                 "Could not record payment intent [{$reference}] on order [{$order->id}]: {$e->getMessage()}",
                 previous: $e,
             ));
+
+            return;
+        }
+
+        if ($authorize !== null && ! $authorize->success) {
+            throw new PaymentRefusedException(
+                "The gateway refused payment intent [{$reference}] for order [{$order->id}]: {$authorize->message}",
+            );
         }
     }
 

@@ -27,6 +27,7 @@ use Lunar\Core\Exceptions\PaymentIntentException;
 use Lunar\Core\Facades\CartSession;
 use Lunar\Core\Facades\Payments;
 use Lunar\Core\Models\Cart;
+use Lunar\Core\Models\Currency;
 use Lunar\Core\Models\Order;
 use Lunar\Core\PaymentTypes\OfflinePayment;
 use Lunar\Tests\Checkout\TestCase;
@@ -43,13 +44,19 @@ class CapturedIntentGateway extends OfflinePayment implements CreatesPaymentInte
 
     public static bool $refundFails = false;
 
-    public static int $captured = 0;
+    public static ?int $captured = null;
 
     /** What the gateway holds as refunded, whatever the caller heard back. */
     public static int $refunded = 0;
 
     /** Thrown once the gateway has made the refund: the caller never hears of it. */
     public static ?Throwable $failAfterRefunding = null;
+
+    /**
+     * The currency the gateway reports the intent in, when the store no
+     * longer has it: a real gateway still reads its own intent by ISO code.
+     */
+    public static ?Currency $intentCurrency = null;
 
     public function createIntent(Cart $cart): PaymentIntentDescriptor
     {
@@ -58,6 +65,18 @@ class CapturedIntentGateway extends OfflinePayment implements CreatesPaymentInte
 
     public function fetchIntent(Cart $cart, string $reference): ?PaymentIntentSnapshot
     {
+        if (static::$intentCurrency !== null) {
+            $amount = static::$captured ?? (int) CheckoutSession::query()->where('cart_reference', (string) $cart->id)->latest('id')->value('amount_total');
+            $price = fn (int $value) => new PriceValue($value, static::$intentCurrency);
+
+            return new PaymentIntentSnapshot(
+                status: PaymentIntentStatus::Captured,
+                amount: $price($amount),
+                captured: $price($amount),
+                refunded: $price(static::$refunded),
+            );
+        }
+
         return FakeIntents::snapshot($cart, PaymentIntentStatus::Captured, static::$captured, refunded: static::$refunded);
     }
 
@@ -115,9 +134,10 @@ class CapturedIntentMethod extends AbstractPaymentMethod
 beforeEach(function () {
     CapturedIntentGateway::$refunds = [];
     CapturedIntentGateway::$refundFails = false;
-    CapturedIntentGateway::$captured = 0;
+    CapturedIntentGateway::$captured = null;
     CapturedIntentGateway::$refunded = 0;
     CapturedIntentGateway::$failAfterRefunding = null;
+    CapturedIntentGateway::$intentCurrency = null;
 
     Payments::extend('captured-intent', fn () => app(CapturedIntentGateway::class));
     app(PaymentMethodRegistry::class)->add(CapturedIntentMethod::class);
@@ -323,6 +343,7 @@ it('refuses to refund in another currency when the store no longer has the pinne
     Event::fake([CheckoutCompletionFailed::class]);
     $session = capturedSession();
     $session->forceFill(['currency_code' => 'USD', 'cart_fingerprint' => 'stale'])->save();
+    CapturedIntentGateway::$intentCurrency = new Currency(['code' => 'USD', 'decimal_places' => 2]);
 
     $outcome = app(ReconcilesCheckoutSession::class)->execute($session->refresh());
 

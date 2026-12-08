@@ -4,6 +4,7 @@ namespace Lunar\Checkout;
 
 use Lunar\Checkout\Contracts\PaymentMethod;
 use Lunar\Checkout\Contracts\PaymentMethodRegistry;
+use Lunar\Checkout\Exceptions\PaymentMethodMisconfiguredException;
 use Lunar\Core\Contracts\SupportsPaymentHolds;
 use Lunar\Core\Facades\Payments;
 use Lunar\Core\Models\Cart;
@@ -28,7 +29,20 @@ class Express
     public static function projection(Cart $cart): array
     {
         $registry = app(PaymentMethodRegistry::class);
-        $available = $registry->availableFor($cart);
+
+        /*
+         * A misconfigured method must not take the host's cart page down with
+         * it. Report it and offer no express checkout; the checkout itself
+         * renders its own "temporarily unavailable" state.
+         */
+        try {
+            $available = $registry->availableFor($cart);
+            $unavailable = array_values($registry->unavailableReasons($cart));
+        } catch (PaymentMethodMisconfiguredException $e) {
+            report($e);
+
+            return ['methods' => [], 'payable' => true, 'unavailable' => []];
+        }
 
         $methods = collect($available)
             ->filter(fn (PaymentMethod $method): bool => $method->supportsExpress()
@@ -50,7 +64,7 @@ class Express
         return [
             'methods' => $methods,
             'payable' => $available !== [],
-            'unavailable' => array_values($registry->unavailableReasons($cart)),
+            'unavailable' => $unavailable,
         ];
     }
 

@@ -30,8 +30,9 @@ use Lunar\Core\Models\Order;
 
 /**
  * Bounded resolution of a `PaymentProcessing` session (spec 0010 §F): the
- * gateway's actual intent outcome decides — captured completes (or refunds on
- * mismatch: no charge survives without an order), voided/failed reopens,
+ * gateway's actual intent outcome decides. Captured completes when it holds
+ * exactly the pinned amount and currency (or refunds on any mismatch: no
+ * charge survives without an order), voided/failed reopens,
  * pending reschedules without consuming an attempt, and an intent left
  * waiting on the customer past its window is voided and the session reopens.
  * Exhausted attempts fire {@see CheckoutSessionReconciliationStalled} once;
@@ -191,6 +192,22 @@ final class ReconcileCheckoutSession implements ReconcilesCheckoutSession
                 : $this->recordAttempt($session);
         }
 
+        // The gateway's word on the money, not the pin, is what was paid. An
+        // intent resized after the pin must never complete an order for a
+        // total it does not carry: its money goes back, the exact amount
+        // taken rather than the pinned one.
+        if (! $this->gateways->coversPin($session, $intent)) {
+            $captured = $intent->status === PaymentIntentStatus::Captured;
+
+            $outcome = $this->moneyBack($session, $gateway, $cart, $reference, $captured, refundAmount: $captured ? $intent->captured : null);
+
+            if (in_array($outcome, ['refunded', 'voided'], true)) {
+                $this->events->dispatch(new CheckoutCompletionFailed($session, 'amount-mismatch'));
+            }
+
+            return $outcome;
+        }
+
         // An authorise-only hold is not money moved yet: capture it now, in
         // the one idempotent place every completion path funnels through, so
         // a crash between pin and capture recovers on the next reconcile.
@@ -244,7 +261,8 @@ final class ReconcileCheckoutSession implements ReconcilesCheckoutSession
      * seen here, or waits on its guarded write and then finds the session
      * no longer PaymentProcessing. Events fire only after the reopen commits,
      * so a throwing listener cannot roll back a reopen whose money has
-     * already gone back.
+     * already gone back. The refund is the pinned total unless the caller
+     * knows the intent took another amount.
      */
     private function moneyBack(
         CheckoutSession $session,
@@ -253,8 +271,9 @@ final class ReconcileCheckoutSession implements ReconcilesCheckoutSession
         string $reference,
         bool $captured,
         bool $alreadyRefunded = false,
+        ?PriceValue $refundAmount = null,
     ): string {
-        [$outcome, $event] = $session->getConnection()->transaction(function () use ($session, $gateway, $cart, $reference, $captured, $alreadyRefunded): array {
+        [$outcome, $event] = $session->getConnection()->transaction(function () use ($session, $gateway, $cart, $reference, $captured, $alreadyRefunded, $refundAmount): array {
             $locked = CheckoutSession::query()->whereKey($session->getKey())->lockForUpdate()->firstOrFail();
 
             if ($locked->status instanceof Completed) {
@@ -301,7 +320,7 @@ final class ReconcileCheckoutSession implements ReconcilesCheckoutSession
                     $refundReference = $gateway->refundIntent(
                         $cart,
                         $reference,
-                        $this->pinnedAmount($session),
+                        $refundAmount ?? $this->pinnedAmount($session),
                         'lunar-checkout-refund:'.$reference,
                     )->reference;
                 } catch (PaymentIntentException) {

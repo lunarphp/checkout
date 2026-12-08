@@ -1,8 +1,10 @@
 <?php
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Exceptions;
 use Lunar\Checkout\Contracts\ExplainsUnavailability;
 use Lunar\Checkout\Contracts\PaymentMethodRegistry;
+use Lunar\Checkout\Exceptions\PaymentMethodMisconfiguredException;
 use Lunar\Checkout\Express;
 use Lunar\Checkout\PaymentMethods\AbstractPaymentMethod;
 use Lunar\Core\Contracts\CreatesPaymentIntents;
@@ -20,6 +22,7 @@ use Lunar\Core\PaymentTypes\OfflinePayment;
 use Lunar\Tests\Checkout\TestCase;
 use Lunar\Tests\Checkout\Utils\CheckoutCart;
 use Lunar\Tests\Checkout\Utils\FakeIntents;
+use Lunar\Tests\Checkout\Utils\IntentCapableOfflinePayment;
 
 uses(TestCase::class, RefreshDatabase::class);
 
@@ -109,7 +112,7 @@ class FakeCardOnlyMethod extends AbstractPaymentMethod
 
     public function driver(): string
     {
-        return 'offline';
+        return IntentCapableOfflinePayment::DRIVER;
     }
 
     public function component(): string
@@ -119,8 +122,8 @@ class FakeCardOnlyMethod extends AbstractPaymentMethod
 }
 
 /**
- * Declares express support but its registered driver ("offline") has no
- * hold capability: the misconfiguration both Express::projection() and the
+ * Declares express support but its registered driver (an offline stand-in)
+ * has no hold capability: the misconfiguration both Express::projection() and the
  * checkout's own paymentMethods projection must refuse rather than trust the
  * method's own claim.
  */
@@ -138,7 +141,7 @@ class FakeExpressNoHoldMethod extends AbstractPaymentMethod
 
     public function driver(): string
     {
-        return 'offline';
+        return IntentCapableOfflinePayment::DRIVER;
     }
 
     public function component(): string
@@ -160,8 +163,8 @@ class FakeExpressNoHoldMethod extends AbstractPaymentMethod
 /**
  * Declares express support against a driver key nothing has registered: the
  * shape of a gateway package removed or misconfigured after the method was
- * registered. Payments::driver() throws InvalidArgumentException for this;
- * neither projection may let that surface as a 500.
+ * registered. The method takes an intent nothing could then verify, so the
+ * registry refuses it by name rather than let a projection skip it quietly.
  */
 class FakeExpressUnregisteredDriverMethod extends AbstractPaymentMethod
 {
@@ -253,11 +256,15 @@ it('excludes an express method whose driver cannot actually hold', function () {
 });
 
 it('never 500s projecting an express method registered against an unknown driver', function () {
+    Exceptions::fake();
     app(PaymentMethodRegistry::class)->add(FakeExpressUnregisteredDriverMethod::class);
 
     $cart = CheckoutCart::orderable();
 
     expect(Express::projection($cart)['methods'])->toBeEmpty();
+
+    Exceptions::assertReported(fn (PaymentMethodMisconfiguredException $e): bool => $e->getMessage()
+        === 'Payment method [fake-express-unregistered] requires a payment intent, but its driver [does-not-exist] could not be resolved.');
 });
 
 it('enforces supportsExpress server-side against the driver capability on the checkout page', function () {
