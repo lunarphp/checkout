@@ -189,3 +189,19 @@ test('the express confirm page shows where the order is collected from', async (
 
   assert.match(only, /<span class="ln">London<\/span>/)
 })
+
+const pickupRow = (html) => html.match(/<div[^>]*data-row="pickup"[^>]*>/)?.[0] ?? ''
+
+test('the express confirm page opens the location picker and says why pay is blocked while none is chosen', async () => {
+  const html = await render(ExpressConfirm, { checkout: checkout({ fulfilmentMethod: 'pickup' }) })
+
+  assert.match(pickupRow(html), /class="[^"]*\bediting\b/, 'the collect row opens on its picker')
+  assert.match(html, /xc-row-warn">Choose where to collect/)
+  assert.equal((html.match(/Choose where to collect to continue/g) ?? []).length, 2, 'the desktop and mobile pay bars both say why')
+
+  const chosen = await render(ExpressConfirm, { checkout: checkout({ fulfilmentMethod: 'pickup', pickupLocationId: dartford.id }) })
+
+  assert.doesNotMatch(pickupRow(chosen), /\bediting\b/)
+  assert.notEqual(pickupRow(chosen), '')
+  assert.doesNotMatch(chosen, /Choose where to collect to continue/)
+})
