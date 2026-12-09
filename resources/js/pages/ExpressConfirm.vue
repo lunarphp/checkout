@@ -74,8 +74,11 @@ const orderDetailsElement = computed(() => state.elements.find((el) => el.handle
 // same way ExpressWallets.vue picks which methods to render.
 const expressMethod = computed(() => state.paymentMethods.find((m) => m.supportsExpress && m.expressComponent) ?? null)
 
-// Only one row expands at a time, mirroring the design's accordion.
-const editingRow = ref(null)
+// Only one row expands at a time, mirroring the design's accordion. A wallet
+// never says where to collect, so a collected cart with several locations
+// opens on the picker: the choice is the one thing standing between the
+// customer and Confirm & pay.
+const editingRow = ref(pickupLocationRequired.value ? 'pickup' : null)
 const editing = (row) => editingRow.value === row
 const openEdit = (row) => (editingRow.value = row)
 const closeEdit = () => (editingRow.value = null)
@@ -332,6 +335,7 @@ const payHint = computed(() => {
   // Ahead of the name gap: an address we cannot deliver to blocks the order
   // whatever else is filled in, and the fix is up in the address row.
   if (deliveryUnavailable.value) return 'Change your delivery address to continue'
+  if (pickupLocationRequired.value) return 'Choose where to collect to continue'
   if (!fullNameValid.value) return 'Add your name to confirm'
   return ''
 })
@@ -344,6 +348,11 @@ function focusHint() {
   }
   if (deliveryUnavailable.value) {
     openEdit('address')
+    return
+  }
+  if (pickupLocationRequired.value) {
+    openEdit('pickup')
+    document.querySelector('[data-row="pickup"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     return
   }
   document.getElementById('gap-name')?.focus()
@@ -604,7 +613,7 @@ async function confirmAndPay() {
               </div>
 
               <!-- Collect from (spec 0015 §F) -->
-              <div v-else class="xc-row" :class="{ editing: editing('pickup') }">
+              <div v-else class="xc-row" :class="{ editing: editing('pickup') }" data-row="pickup">
                 <div class="xc-row-head">
                   <span class="xc-row-ico"><Icon name="store" :size="15" /></span>
                   <div class="xc-row-main">
@@ -616,7 +625,7 @@ async function confirmAndPay() {
                         <span v-if="pickupLocation.hours" class="ln muted">{{ pickupLocation.hours }}</span>
                       </template>
                       <template v-else-if="state.pickupLocations.length > 1">
-                        <span class="ln muted">Choose where to collect</span>
+                        <span class="ln xc-row-warn">Choose where to collect</span>
                       </template>
                       <template v-else>
                         <span class="ln">{{ pickupOption?.name }}</span>
@@ -889,6 +898,9 @@ async function confirmAndPay() {
     <!-- Mobile · sticky pay bar -->
     <div class="m-pay-bar">
       <PayErrorToast :message="payError" @dismiss="payError = ''" />
+      <button v-if="payHint" type="button" class="m-pay-hint" @click="focusHint">
+        <Icon name="arrow-up" :size="15" />{{ payHint }}
+      </button>
       <button type="button" class="btn btn-primary btn-block xc-pay-btn" :disabled="!canConfirm || pickupLocationRequired || pickupUnavailable || deliveryUnavailable" @click="confirmAndPay">
         <span v-if="confirming" class="spinner"></span>
         <template v-else>

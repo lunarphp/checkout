@@ -2337,6 +2337,30 @@
       padding: 12px 20px;
       padding-bottom: max(12px, env(safe-area-inset-bottom));
     }
+    /* Why the button below is disabled, and a tap to the row that fixes it. */
+    .m-pay-hint {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      margin: 0 0 8px;
+      padding: 4px 6px;
+      font-family: inherit;
+      font-size: var(--text-sm);
+      color: var(--fg-secondary);
+      background: none;
+      border: 0;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+    }
+    .m-pay-hint:focus-visible {
+      outline: none;
+      box-shadow: var(--ring-focus);
+    }
+    .m-pay-hint .ico {
+      color: var(--accent);
+    }
   }
   @media (min-width: 861px) {
     .m-summary-bar,
