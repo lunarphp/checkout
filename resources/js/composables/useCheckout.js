@@ -135,7 +135,8 @@ export function createCheckout(data) {
     // on a changed delivery address no longer moves it for them.
     billingTouched: false,
     payError: '',
-    discount: null, // { code, type, value, label }
+    // The discount code on the cart, server-owned like the totals.
+    coupon: data.coupon ?? null,
     discountError: '',
     addressValid: Boolean(data.addressComplete),
     processing: false,
@@ -175,6 +176,7 @@ export function createCheckout(data) {
     state.countries = fresh.countries ?? []
     state.deliveryNotice = fresh.deliveryNotice ?? null
     state.totals = fresh.totals ?? null
+    state.coupon = fresh.coupon ?? null
     state.urls = fresh.urls ?? {}
     state.elements = fresh.elements ?? []
     state.paymentMethods = fresh.paymentMethods ?? []
@@ -186,8 +188,6 @@ export function createCheckout(data) {
       state.method = state.paymentMethods[0]?.handle ?? null
     }
   }
-
-  const validCodes = data.validCodes ?? {}
 
   const fmt = (minor) => money(minor, state.currency)
 
@@ -211,38 +211,48 @@ export function createCheckout(data) {
       }
     }
 
-    const d = state.discount
-    let discGoods = 0
-    let discShip = 0
-    if (d) {
-      if (d.type === 'pct') discGoods = Math.round((subtotal.value * d.value) / 100)
-      else if (d.type === 'fixed') discGoods = Math.min(d.value, subtotal.value)
-      else if (d.type === 'freeship') discShip = baseShipping.value
-      else if (d.type === 'shippct') discShip = Math.round((baseShipping.value * d.value) / 100)
-    }
-    const shipping = Math.max(0, baseShipping.value - discShip)
-    const total = Math.max(0, subtotal.value + shipping - discGoods)
+    // Discounts only ever come from the server totals above.
+    const shipping = baseShipping.value
+    const total = subtotal.value + shipping
     const vat = Math.round((total * state.vatRate) / (1 + state.vatRate))
-    return { subtotal: subtotal.value, baseShipping: baseShipping.value, shipping, discGoods, discShip, total, vat }
+    return { subtotal: subtotal.value, baseShipping: shipping, shipping, discGoods: 0, discShip: 0, total, vat }
   })
 
   const totalLabel = computed(() => fmt(breakdown.value.total))
 
+  // Core decides whether a code is valid; the reload brings back the cart's
+  // coupon and the discounted totals. Resolves true once the code is on.
   function applyDiscount(raw) {
-    const code = (raw || '').trim().toUpperCase()
+    const code = (raw || '').trim()
     state.discountError = ''
-    if (!code) return
-    const found = validCodes[code]
-    if (!found) {
-      state.discountError = `"${code}" isn't a valid code.`
-      return
-    }
-    state.discount = { code, ...found }
+    if (!code) return Promise.resolve(false)
+
+    return new Promise((resolve) => {
+      router.post(
+        state.urls.coupon,
+        { coupon_code: code },
+        {
+          preserveScroll: true,
+          preserveState: true,
+          only: ['checkout'],
+          onSuccess: () => resolve(true),
+          onError: (errors) => {
+            state.discountError = errors.coupon_code ?? `"${code}" isn't a valid code.`
+            resolve(false)
+          },
+          onHttpException: (response) => {
+            if (response.status === 429) state.discountError = 'Too many attempts. Try again in a minute.'
+            resolve(false)
+            return false
+          },
+        },
+      )
+    })
   }
 
   function removeDiscount() {
-    state.discount = null
     state.discountError = ''
+    router.delete(state.urls.coupon, { preserveScroll: true, preserveState: true, only: ['checkout'] })
   }
 
   // Registered elements placed in a given layout region ('main' | 'summary').

@@ -153,6 +153,9 @@ class CheckoutServiceProvider extends ServiceProvider
         // other lookups rather than left open to abuse.
         RateLimiter::for('checkout-shipping-quote', fn (Request $request): Limit => Limit::perMinute(10)->by($request->ip()));
 
+        // Each attempt says whether a code exists, so cap the guesses.
+        RateLimiter::for('checkout-coupon', fn (Request $request): Limit => Limit::perMinute(10)->by($request->ip()));
+
         // Pay drafts the order, and drafting consumes a use of any limited
         // coupon on the cart (spec 0010 section E). Throttled so pressing Pay
         // and abandoning across fresh carts cannot cheaply exhaust a
