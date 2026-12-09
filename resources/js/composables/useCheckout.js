@@ -241,10 +241,17 @@ export function createCheckout(data) {
             resolve(false)
           },
           onHttpException: (response) => {
-            if (response.status === 429) state.discountError = 'Too many attempts. Try again in a minute.'
+            state.discountError =
+              response.status === 429 ? 'Too many attempts. Try again in a minute.' : "Couldn't apply that code. Try again."
             resolve(false)
             return false
           },
+          onNetworkError: () => {
+            state.discountError = "Couldn't apply that code. Try again."
+            resolve(false)
+            return false
+          },
+          onCancel: () => resolve(false),
         },
       )
     })
