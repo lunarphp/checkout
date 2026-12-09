@@ -72,6 +72,15 @@ Route::middleware(config('lunar.checkout.middleware', ['web']))
         Route::post($path.'/{session}/pickup-location', [CheckoutController::class, 'storePickupLocation'])
             ->name('lunar.checkout.pickup-location.store');
 
+        // Apply or remove a discount code. Core validates the code; throttled
+        // so the endpoint cannot be used to guess codes.
+        Route::post($path.'/{session}/coupon', [CheckoutController::class, 'applyCoupon'])
+            ->middleware('throttle:checkout-coupon')
+            ->name('lunar.checkout.coupon.store');
+
+        Route::delete($path.'/{session}/coupon', [CheckoutController::class, 'removeCoupon'])
+            ->name('lunar.checkout.coupon.destroy');
+
         // Store the billing address (same payload shape as shipping). The
         // frontend defaults to copying the delivery address; a later billing
         // element can post its own capture here.

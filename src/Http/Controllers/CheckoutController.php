@@ -563,6 +563,7 @@ class CheckoutController extends Controller
             'shippingOption' => route('lunar.checkout.shipping-option.store', $session->uuid),
             'fulfilment' => route('lunar.checkout.fulfilment.store', $session->uuid),
             'pickupLocation' => route('lunar.checkout.pickup-location.store', $session->uuid),
+            'coupon' => route('lunar.checkout.coupon.store', $session->uuid),
             'paymentIntent' => route('lunar.checkout.payment-intent.store', $session->uuid),
             'pay' => route('lunar.checkout.pay', $session->uuid),
             'paymentRelease' => route('lunar.checkout.payment-release', $session->uuid),
@@ -946,6 +947,31 @@ class CheckoutController extends Controller
         $data = $request->validate(['pickup_location' => ['required', 'string']]);
 
         $checkoutDriver->setPickupLocation($session, $data['pickup_location']);
+
+        return back();
+    }
+
+    /**
+     * Apply a discount code to the cart. The driver asks core whether the
+     * code is valid and recalculates, so the totals on the next render carry
+     * the discount.
+     */
+    public function applyCoupon(Request $request, CheckoutSessionModel $session, CheckoutDriver $checkoutDriver): RedirectResponse
+    {
+        $this->ensureOwnership($session);
+
+        $data = $request->validate(['coupon_code' => ['required', 'string', 'max:255']]);
+
+        $checkoutDriver->applyCoupon($session, trim($data['coupon_code']));
+
+        return back();
+    }
+
+    public function removeCoupon(CheckoutSessionModel $session, CheckoutDriver $checkoutDriver): RedirectResponse
+    {
+        $this->ensureOwnership($session);
+
+        $checkoutDriver->removeCoupon($session);
 
         return back();
     }

@@ -6,9 +6,8 @@ import { useCheckout } from '../composables/useCheckout.js'
 const { state, fmt, itemCount, breakdown, deliveryUnavailable, applyDiscount, removeDiscount } = useCheckout()
 
 const code = ref('')
-const onApply = () => {
-  applyDiscount(code.value)
-  if (state.discount) code.value = ''
+const onApply = async () => {
+  if (await applyDiscount(code.value)) code.value = ''
 }
 </script>
 
@@ -38,8 +37,8 @@ const onApply = () => {
     <div class="os-rule"></div>
 
     <!-- Discount -->
-    <div v-if="state.discount" class="disc-applied">
-      <span class="tag"><span class="ico"><Icon name="badge-check" :size="15" /></span> {{ state.discount.code }} · {{ state.discount.label }}</span>
+    <div v-if="state.coupon" class="disc-applied">
+      <span class="tag"><span class="ico"><Icon name="badge-check" :size="15" /></span> {{ state.coupon }}<template v-if="breakdown.discGoods"> · −{{ fmt(breakdown.discGoods) }}</template></span>
       <button type="button" class="remove" @click="removeDiscount">Remove</button>
     </div>
     <div v-else>
